@@ -124,22 +124,31 @@ class OriginalImage:
 
     def scalar(self, orig):
         name, addr = orig[0], orig[1]
-        m = re.match(r"\?[^@]+@(?:[^@]+@)*@[23](_N|W4[^@]+@@|[C-N])A$", name)
+        m = re.match(r"\?[^@]+@(?:[^@]+@)*@[23](_N|W4[^@]+@@|[C-N]|P.*)A$", name)
         if not m:
             return None
         code = "H" if m.group(1).startswith("W4") else m.group(1)
+        if code.startswith("P"):
+            # A pointer can only be carried over when it starts out null.
+            raw = self.read(addr, 4)
+            return bytes(8) if raw == bytes(4) else None
         size, signed = SCALAR_TYPES[code]
         width = {1: 1, 2: 2, 4: 4, 8: 4}[size] if code not in ("N",) else 8
+        raw = self.read(addr, width)
+        if raw is None:
+            return None
+        if size == 8 and width == 4:
+            raw = int.from_bytes(raw, "little", signed=bool(signed)).to_bytes(8, "little", signed=bool(signed))
+        return raw
+
+    def read(self, addr, width):
         rva = addr - self.base
         sect = next((x for x in self.pe.sections if x.VirtualAddress <= rva < x.VirtualAddress + x.Misc_VirtualSize), None)
         if sect is None:
             return None
         off = rva - sect.VirtualAddress
         raw = sect.get_data()[off:off + width] if off + width <= sect.SizeOfRawData else b""
-        raw = raw.ljust(width, b"\0")  # .bss tail
-        if size == 8 and width == 4:
-            raw = int.from_bytes(raw, "little", signed=bool(signed)).to_bytes(8, "little", signed=bool(signed))
-        return raw
+        return raw.ljust(width, b"\0")  # .bss tail
 
 
 def main():
