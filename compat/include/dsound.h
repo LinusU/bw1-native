@@ -1,0 +1,363 @@
+/* DirectSound 7 interfaces and types, written from the API reference (the decomp does not ship
+ * this header). Vtable order follows the DX7 declarations. Declarations only.
+ *
+ * Numeric values of DSERR_* codes are not verified against the SDK. */
+#ifndef BW1_COMPAT_DSOUND_H
+#define BW1_COMPAT_DSOUND_H
+
+#include "objbase.h" /* pulls in <string.h> before the base GUID operators */
+#include "d3dtypes.h" /* D3DVALUE and D3DVECTOR, used by the 3D interfaces */
+#include <mmsystem.h> /* WAVEFORMATEX */
+
+#define DS_OK S_OK
+
+typedef const WAVEFORMATEX* LPCWAVEFORMATEX;
+
+#define DSERR_NODRIVER MAKE_HRESULT(1, 0x878, 120)
+#define DSERR_ALLOCATED MAKE_HRESULT(1, 0x878, 10)
+#define DSERR_CONTROLUNAVAIL MAKE_HRESULT(1, 0x878, 30)
+#define DSERR_INVALIDPARAM E_INVALIDARG
+#define DSERR_INVALIDCALL MAKE_HRESULT(1, 0x878, 50)
+#define DSERR_PRIOLEVELNEEDED MAKE_HRESULT(1, 0x878, 70)
+#define DSERR_BADFORMAT MAKE_HRESULT(1, 0x878, 100)
+#define DSERR_UNSUPPORTED E_NOTIMPL
+#define DSERR_NOINTERFACE E_NOINTERFACE
+#define DSERR_OUTOFMEMORY E_OUTOFMEMORY
+#define DSERR_BUFFERLOST MAKE_HRESULT(1, 0x878, 150)
+#define DSERR_OTHERAPPHASPRIO MAKE_HRESULT(1, 0x878, 20)
+#define DSERR_UNINITIALIZED MAKE_HRESULT(1, 0x878, 190)
+#define DSERR_NOAGGREGATION MAKE_HRESULT(1, 0x878, 200)
+
+/* --- Capabilities and buffer flags -------------------------------------------------------------- */
+
+#define DSCAPS_PRIMARYMONO 0x00000001
+#define DSCAPS_PRIMARYSTEREO 0x00000002
+#define DSCAPS_PRIMARY8BIT 0x00000004
+#define DSCAPS_PRIMARY16BIT 0x00000008
+#define DSCAPS_CONTINUOUSRATE 0x00000010
+#define DSCAPS_EMULDRIVER 0x00000020
+#define DSCAPS_CERTIFIED 0x00000040
+#define DSCAPS_SECONDARYMONO 0x00000100
+#define DSCAPS_SECONDARYSTEREO 0x00000200
+#define DSCAPS_SECONDARY8BIT 0x00000400
+#define DSCAPS_SECONDARY16BIT 0x00000800
+
+#define DSBCAPS_PRIMARYBUFFER 0x00000001
+#define DSBCAPS_STATIC 0x00000002
+#define DSBCAPS_LOCHARDWARE 0x00000004
+#define DSBCAPS_LOCSOFTWARE 0x00000008
+#define DSBCAPS_CTRL3D 0x00000010
+#define DSBCAPS_CTRLFREQUENCY 0x00000020
+#define DSBCAPS_CTRLPAN 0x00000040
+#define DSBCAPS_CTRLVOLUME 0x00000080
+#define DSBCAPS_CTRLPOSITIONNOTIFY 0x00000100
+#define DSBCAPS_CTRLFX 0x00000200
+#define DSBCAPS_STICKYFOCUS 0x00004000
+#define DSBCAPS_GLOBALFOCUS 0x00008000
+#define DSBCAPS_GETCURRENTPOSITION2 0x00010000
+#define DSBCAPS_MUTE3DATMAXDISTANCE 0x00020000
+#define DSBCAPS_LOCDEFER 0x00040000
+
+#define DSBPLAY_LOOPING 0x00000001
+#define DSBPLAY_LOCHARDWARE 0x00000002
+#define DSBPLAY_LOCSOFTWARE 0x00000004
+#define DSBPLAY_TERMINATEBY_TIME 0x00000008
+#define DSBPLAY_TERMINATEBY_DISTANCE 0x00000010
+#define DSBPLAY_TERMINATEBY_PRIORITY 0x00000020
+
+#define DSBSTATUS_PLAYING 0x00000001
+#define DSBSTATUS_BUFFERLOST 0x00000002
+#define DSBSTATUS_LOOPING 0x00000004
+#define DSBSTATUS_LOCHARDWARE 0x00000008
+#define DSBSTATUS_LOCSOFTWARE 0x00000010
+#define DSBSTATUS_TERMINATED 0x00000020
+
+#define DSBLOCK_FROMWRITECURSOR 0x00000001
+#define DSBLOCK_ENTIREBUFFER 0x00000002
+
+#define DSSCL_NORMAL 0x00000001
+#define DSSCL_PRIORITY 0x00000002
+#define DSSCL_EXCLUSIVE 0x00000003
+#define DSSCL_WRITEPRIMARY 0x00000004
+
+#define DSSPEAKER_DIRECTOUT 0x00000000
+#define DSSPEAKER_HEADPHONE 0x00000001
+#define DSSPEAKER_MONO 0x00000002
+#define DSSPEAKER_QUAD 0x00000003
+#define DSSPEAKER_STEREO 0x00000004
+#define DSSPEAKER_SURROUND 0x00000005
+#define DSSPEAKER_5POINT1 0x00000006
+#define DSSPEAKER_GEOMETRY_MIN 0x00000005
+#define DSSPEAKER_GEOMETRY_NARROW 0x0000000A
+#define DSSPEAKER_GEOMETRY_WIDE 0x0000000B
+#define DSSPEAKER_GEOMETRY_MAX 0x00000014
+#define DSSPEAKER_COMBINED(c, g) ((DWORD)(((BYTE)(c)) | ((DWORD)((BYTE)(g))) << 16))
+#define DSSPEAKER_CONFIG(a) ((BYTE)(a))
+#define DSSPEAKER_GEOMETRY(a) ((BYTE)(((DWORD)(a) >> 16) & 0xFF))
+
+#define DSBVOLUME_MIN -10000
+#define DSBVOLUME_MAX 0
+#define DSBPAN_LEFT -10000
+#define DSBPAN_CENTER 0
+#define DSBPAN_RIGHT 10000
+#define DSBFREQUENCY_MIN 100
+#define DSBFREQUENCY_MAX 100000
+#define DSBFREQUENCY_ORIGINAL 0
+#define DSBSIZE_MIN 4
+#define DSBSIZE_MAX 0x0FFFFFFF
+#define DSBSIZE_FX_MIN 150
+
+/* --- 3D audio ------------------------------------------------------------------------------------- */
+
+#define DS3D_IMMEDIATE 0x00000000
+#define DS3D_DEFERRED 0x00000001
+
+#define DS3D_MINDISTANCEFACTOR -1000000.0f
+#define DS3D_MAXDISTANCEFACTOR 1000000.0f
+#define DS3D_DEFAULTDISTANCEFACTOR 1.0f
+#define DS3D_MINROLLOFFFACTOR 0.0f
+#define DS3D_MAXROLLOFFFACTOR 10.0f
+#define DS3D_DEFAULTROLLOFFFACTOR 1.0f
+#define DS3D_MINDOPPLERFACTOR 0.0f
+#define DS3D_MAXDOPPLERFACTOR 10.0f
+#define DS3D_DEFAULTDOPPLERFACTOR 1.0f
+#define DS3D_DEFAULTMINDISTANCE 1.0f
+#define DS3D_DEFAULTMAXDISTANCE 1000000000.0f
+#define DS3D_MINCONEANGLE 0
+#define DS3D_MAXCONEANGLE 360
+#define DS3D_DEFAULTCONEANGLE 360
+#define DS3D_DEFAULTCONEOUTSIDEVOLUME 0
+#define DS3D_MINCONEOUTSIDEVOLUME -10000
+#define DS3D_MAXCONEOUTSIDEVOLUME 0
+
+#define DS3DMODE_NORMAL 0x00000000
+#define DS3DMODE_HEADRELATIVE 0x00000001
+#define DS3DMODE_DISABLE 0x00000002
+
+/* --- Structures ----------------------------------------------------------------------------------- */
+
+typedef struct _DSCAPS
+{
+	DWORD dwSize;
+	DWORD dwFlags;
+	DWORD dwMinSecondarySampleRate;
+	DWORD dwMaxSecondarySampleRate;
+	DWORD dwPrimaryBuffers;
+	DWORD dwMaxHwMixingAllBuffers;
+	DWORD dwMaxHwMixingStaticBuffers;
+	DWORD dwMaxHwMixingStreamingBuffers;
+	DWORD dwFreeHwMixingAllBuffers;
+	DWORD dwFreeHwMixingStaticBuffers;
+	DWORD dwFreeHwMixingStreamingBuffers;
+	DWORD dwMaxHw3DAllBuffers;
+	DWORD dwMaxHw3DStaticBuffers;
+	DWORD dwMaxHw3DStreamingBuffers;
+	DWORD dwFreeHw3DAllBuffers;
+	DWORD dwFreeHw3DStaticBuffers;
+	DWORD dwFreeHw3DStreamingBuffers;
+	DWORD dwTotalHwMemBytes;
+	DWORD dwFreeHwMemBytes;
+	DWORD dwMaxContigFreeHwMemBytes;
+	DWORD dwUnlockTransferRateHwBuffers;
+	DWORD dwPlayCpuOverheadSwBuffers;
+	DWORD dwReserved1;
+	DWORD dwReserved2;
+} DSCAPS, *LPDSCAPS;
+
+typedef struct _DSBCAPS
+{
+	DWORD dwSize;
+	DWORD dwFlags;
+	DWORD dwBufferBytes;
+	DWORD dwUnlockTransferRate;
+	DWORD dwPlayCpuOverhead;
+} DSBCAPS, *LPDSBCAPS;
+
+typedef struct _DSBUFFERDESC
+{
+	DWORD dwSize;
+	DWORD dwFlags;
+	DWORD dwBufferBytes;
+	DWORD dwReserved;
+	LPWAVEFORMATEX lpwfxFormat;
+	GUID guid3DAlgorithm;
+} DSBUFFERDESC, *LPDSBUFFERDESC;
+typedef const DSBUFFERDESC* LPCDSBUFFERDESC;
+
+typedef struct _DS3DBUFFER
+{
+	DWORD dwSize;
+	D3DVECTOR vPosition;
+	D3DVECTOR vVelocity;
+	DWORD dwInsideConeAngle;
+	DWORD dwOutsideConeAngle;
+	D3DVECTOR vConeOrientation;
+	LONG lConeOutsideVolume;
+	D3DVALUE flMinDistance;
+	D3DVALUE flMaxDistance;
+	DWORD dwMode;
+} DS3DBUFFER, *LPDS3DBUFFER;
+typedef const DS3DBUFFER* LPCDS3DBUFFER;
+
+typedef struct _DS3DLISTENER
+{
+	DWORD dwSize;
+	D3DVECTOR vPosition;
+	D3DVECTOR vVelocity;
+	D3DVECTOR vOrientFront;
+	D3DVECTOR vOrientTop;
+	D3DVALUE flDistanceFactor;
+	D3DVALUE flRolloffFactor;
+	D3DVALUE flDopplerFactor;
+} DS3DLISTENER, *LPDS3DLISTENER;
+typedef const DS3DLISTENER* LPCDS3DLISTENER;
+
+/* --- Interfaces ------------------------------------------------------------------------------------ */
+
+struct IDirectSound;
+struct IDirectSoundBuffer;
+struct IDirectSound3DBuffer;
+struct IDirectSound3DListener;
+struct IDirectSoundNotify;
+
+typedef struct IDirectSound FAR* LPDIRECTSOUND;
+typedef struct IDirectSoundBuffer FAR* LPDIRECTSOUNDBUFFER;
+typedef struct IDirectSound3DBuffer FAR* LPDIRECTSOUND3DBUFFER;
+typedef struct IDirectSound3DListener FAR* LPDIRECTSOUND3DLISTENER;
+typedef struct IDirectSoundNotify FAR* LPDIRECTSOUNDNOTIFY;
+typedef LPDIRECTSOUND* LPLPDIRECTSOUND;
+typedef LPDIRECTSOUNDBUFFER* LPLPDIRECTSOUNDBUFFER;
+typedef LPDIRECTSOUND3DBUFFER* LPLPDIRECTSOUND3DBUFFER;
+typedef LPDIRECTSOUND3DLISTENER* LPLPDIRECTSOUND3DLISTENER;
+
+DEFINE_GUID(IID_IDirectSound, 0x279AFA83, 0x4981, 0x11CE, 0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60);
+DEFINE_GUID(IID_IDirectSoundBuffer, 0x279AFA85, 0x4981, 0x11CE, 0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60);
+DEFINE_GUID(IID_IDirectSound3DBuffer, 0x279AFA86, 0x4981, 0x11CE, 0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60);
+DEFINE_GUID(IID_IDirectSound3DListener, 0x279AFA84, 0x4981, 0x11CE, 0xA5, 0x21, 0x00, 0x20, 0xAF, 0x0B, 0xE5, 0x60);
+DEFINE_GUID(IID_IDirectSoundNotify, 0xB0210783, 0x89CD, 0x11D0, 0xAF, 0x08, 0x00, 0xA0, 0xC9, 0x25, 0xCD, 0x16);
+
+
+DEFINE_GUID(DS3DALG_DEFAULT, 0x00000000, 0x0000, 0x0000, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
+DEFINE_GUID(DS3DALG_NO_VIRTUALIZATION, 0xC241333F, 0x1C1B, 0x11D2, 0x94, 0xF5, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x7A);
+DEFINE_GUID(DS3DALG_HRTF_FULL, 0xC241333E, 0x1C1B, 0x11D2, 0x94, 0xF5, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x7A);
+DEFINE_GUID(DS3DALG_HRTF_LIGHT, 0xC2413340, 0x1C1B, 0x11D2, 0x94, 0xF5, 0x00, 0xC0, 0x4F, 0x8E, 0xDB, 0x7A);
+
+BW1_EXTERN_C HRESULT WINAPI DirectSoundCreate(LPCGUID lpcGuid, LPDIRECTSOUND* ppDS, LPUNKNOWN pUnkOuter);
+typedef BOOL(FAR PASCAL* LPDSENUMCALLBACKA)(LPGUID, LPCSTR, LPCSTR, LPVOID);
+typedef BOOL(FAR PASCAL* LPDSENUMCALLBACKW)(LPGUID, LPCWSTR, LPCWSTR, LPVOID);
+BW1_EXTERN_C HRESULT WINAPI DirectSoundEnumerateA(LPDSENUMCALLBACKA lpDSEnumCallback, LPVOID lpContext);
+BW1_EXTERN_C HRESULT WINAPI DirectSoundEnumerateW(LPDSENUMCALLBACKW lpDSEnumCallback, LPVOID lpContext);
+#ifdef UNICODE
+#define DirectSoundEnumerate DirectSoundEnumerateW
+#else
+#define DirectSoundEnumerate DirectSoundEnumerateA
+#endif
+
+/* IDirectSound (DX7) */
+DECLARE_INTERFACE(IDirectSound)
+{
+	STDMETHOD(QueryInterface)(THIS_ REFIID riid, LPVOID* ppvObj) PURE;
+	STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+	STDMETHOD_(ULONG, Release)(THIS) PURE;
+	STDMETHOD(CreateSoundBuffer)(THIS_ LPCDSBUFFERDESC pcDSBufferDesc, LPDIRECTSOUNDBUFFER* ppDSBuffer, LPUNKNOWN pUnkOuter) PURE;
+	STDMETHOD(GetCaps)(THIS_ LPDSCAPS pDSCaps) PURE;
+	STDMETHOD(DuplicateSoundBuffer)(THIS_ LPDIRECTSOUNDBUFFER pDSBufferOriginal, LPDIRECTSOUNDBUFFER* ppDSBufferDuplicate) PURE;
+	STDMETHOD(SetCooperativeLevel)(THIS_ HWND hwnd, DWORD dwLevel) PURE;
+	STDMETHOD(Compact)(THIS) PURE;
+	STDMETHOD(GetSpeakerConfig)(THIS_ LPDWORD pdwSpeakerConfig) PURE;
+	STDMETHOD(SetSpeakerConfig)(THIS_ DWORD dwSpeakerConfig) PURE;
+	STDMETHOD(Initialize)(THIS_ LPCGUID pcGuidDevice) PURE;
+};
+
+/* IDirectSoundBuffer (DX7) */
+DECLARE_INTERFACE(IDirectSoundBuffer)
+{
+	STDMETHOD(QueryInterface)(THIS_ REFIID riid, LPVOID* ppvObj) PURE;
+	STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+	STDMETHOD_(ULONG, Release)(THIS) PURE;
+	STDMETHOD(GetCaps)(THIS_ LPDSBCAPS pDSBufferCaps) PURE;
+	STDMETHOD(GetCurrentPosition)(THIS_ LPDWORD pdwCurrentPlayCursor, LPDWORD pdwCurrentWriteCursor) PURE;
+	STDMETHOD(GetFormat)(THIS_ LPWAVEFORMATEX pwfxFormat, DWORD dwSizeAllocated, LPDWORD pdwSizeWritten) PURE;
+	STDMETHOD(GetVolume)(THIS_ LPLONG plVolume) PURE;
+	STDMETHOD(GetPan)(THIS_ LPLONG plPan) PURE;
+	STDMETHOD(GetFrequency)(THIS_ LPDWORD pdwFrequency) PURE;
+	STDMETHOD(GetStatus)(THIS_ LPDWORD pdwStatus) PURE;
+	STDMETHOD(Initialize)(THIS_ LPDIRECTSOUND pDirectSound, LPCDSBUFFERDESC pcDSBufferDesc) PURE;
+	STDMETHOD(Lock)(THIS_ DWORD dwOffset, DWORD dwBytes, LPVOID* ppvAudioPtr1, LPDWORD pdwAudioBytes1, LPVOID* ppvAudioPtr2, LPDWORD pdwAudioBytes2, DWORD dwFlags) PURE;
+	STDMETHOD(Play)(THIS_ DWORD dwReserved1, DWORD dwPriority, DWORD dwFlags) PURE;
+	STDMETHOD(SetCurrentPosition)(THIS_ DWORD dwNewPosition) PURE;
+	STDMETHOD(SetFormat)(THIS_ LPCWAVEFORMATEX pcfxFormat) PURE;
+	STDMETHOD(SetVolume)(THIS_ LONG lVolume) PURE;
+	STDMETHOD(SetPan)(THIS_ LONG lPan) PURE;
+	STDMETHOD(SetFrequency)(THIS_ DWORD dwFrequency) PURE;
+	STDMETHOD(Stop)(THIS) PURE;
+	STDMETHOD(Unlock)(THIS_ LPVOID pvAudioPtr1, DWORD dwAudioBytes1, LPVOID pvAudioPtr2, DWORD dwAudioBytes2) PURE;
+	STDMETHOD(Restore)(THIS) PURE;
+};
+
+/* IDirectSound3DBuffer (DX7) */
+DECLARE_INTERFACE(IDirectSound3DBuffer)
+{
+	STDMETHOD(QueryInterface)(THIS_ REFIID riid, LPVOID* ppvObj) PURE;
+	STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+	STDMETHOD_(ULONG, Release)(THIS) PURE;
+	STDMETHOD(GetAllParameters)(THIS_ LPDS3DBUFFER pDs3dBuffer) PURE;
+	STDMETHOD(GetConeAngles)(THIS_ LPDWORD pdwInsideConeAngle, LPDWORD pdwOutsideConeAngle) PURE;
+	STDMETHOD(GetConeOrientation)(THIS_ D3DVECTOR* pvOrientation) PURE;
+	STDMETHOD(GetConeOutsideVolume)(THIS_ LPLONG plConeOutsideVolume) PURE;
+	STDMETHOD(GetMaxDistance)(THIS_ D3DVALUE* pflMaxDistance) PURE;
+	STDMETHOD(GetMinDistance)(THIS_ D3DVALUE* pflMinDistance) PURE;
+	STDMETHOD(GetMode)(THIS_ LPDWORD pdwMode) PURE;
+	STDMETHOD(GetPosition)(THIS_ D3DVECTOR* pvPosition) PURE;
+	STDMETHOD(GetVelocity)(THIS_ D3DVECTOR* pvVelocity) PURE;
+	STDMETHOD(SetAllParameters)(THIS_ LPCDS3DBUFFER pcDs3dBuffer, DWORD dwApply) PURE;
+	STDMETHOD(SetConeAngles)(THIS_ DWORD dwInsideConeAngle, DWORD dwOutsideConeAngle, DWORD dwApply) PURE;
+	STDMETHOD(SetConeOrientation)(THIS_ D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD dwApply) PURE;
+	STDMETHOD(SetConeOutsideVolume)(THIS_ LONG lConeOutsideVolume, DWORD dwApply) PURE;
+	STDMETHOD(SetMaxDistance)(THIS_ D3DVALUE flMaxDistance, DWORD dwApply) PURE;
+	STDMETHOD(SetMinDistance)(THIS_ D3DVALUE flMinDistance, DWORD dwApply) PURE;
+	STDMETHOD(SetMode)(THIS_ DWORD dwMode, DWORD dwApply) PURE;
+	STDMETHOD(SetPosition)(THIS_ D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD dwApply) PURE;
+	STDMETHOD(SetVelocity)(THIS_ D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD dwApply) PURE;
+};
+
+/* IDirectSound3DListener (DX7) */
+DECLARE_INTERFACE(IDirectSound3DListener)
+{
+	STDMETHOD(QueryInterface)(THIS_ REFIID riid, LPVOID* ppvObj) PURE;
+	STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+	STDMETHOD_(ULONG, Release)(THIS) PURE;
+	STDMETHOD(GetAllParameters)(THIS_ LPDS3DLISTENER pListener) PURE;
+	STDMETHOD(GetDistanceFactor)(THIS_ D3DVALUE* pflDistanceFactor) PURE;
+	STDMETHOD(GetDopplerFactor)(THIS_ D3DVALUE* pflDopplerFactor) PURE;
+	STDMETHOD(GetOrientation)(THIS_ D3DVECTOR* pvOrientFront, D3DVECTOR* pvOrientTop) PURE;
+	STDMETHOD(GetPosition)(THIS_ D3DVECTOR* pvPosition) PURE;
+	STDMETHOD(GetRolloffFactor)(THIS_ D3DVALUE* pflRolloffFactor) PURE;
+	STDMETHOD(GetVelocity)(THIS_ D3DVECTOR* pvVelocity) PURE;
+	STDMETHOD(SetAllParameters)(THIS_ LPCDS3DLISTENER pcListener, DWORD dwApply) PURE;
+	STDMETHOD(SetDistanceFactor)(THIS_ D3DVALUE flDistanceFactor, DWORD dwApply) PURE;
+	STDMETHOD(SetDopplerFactor)(THIS_ D3DVALUE flDopplerFactor, DWORD dwApply) PURE;
+	STDMETHOD(SetOrientation)(THIS_ D3DVALUE xFront, D3DVALUE yFront, D3DVALUE zFront, D3DVALUE xTop, D3DVALUE yTop, D3DVALUE zTop, DWORD dwApply) PURE;
+	STDMETHOD(SetPosition)(THIS_ D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD dwApply) PURE;
+	STDMETHOD(SetRolloffFactor)(THIS_ D3DVALUE flRolloffFactor, DWORD dwApply) PURE;
+	STDMETHOD(SetVelocity)(THIS_ D3DVALUE x, D3DVALUE y, D3DVALUE z, DWORD dwApply) PURE;
+	STDMETHOD(CommitDeferredSettings)(THIS) PURE;
+};
+
+/* IDirectSoundNotify (DX7) */
+typedef struct _DSBPOSITIONNOTIFY
+{
+	DWORD dwOffset;
+	HANDLE hEventNotify;
+} DSBPOSITIONNOTIFY, *LPDSBPOSITIONNOTIFY;
+typedef const DSBPOSITIONNOTIFY* LPCDSBPOSITIONNOTIFY;
+
+DECLARE_INTERFACE_(IDirectSoundNotify, IUnknown)
+{
+	STDMETHOD(QueryInterface)(THIS_ REFIID riid, LPVOID* ppvObj) PURE;
+	STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+	STDMETHOD_(ULONG, Release)(THIS) PURE;
+	STDMETHOD(SetNotificationPositions)(THIS_ DWORD dwPositionNotifies, LPCDSBPOSITIONNOTIFY pcPositionNotifies) PURE;
+};
+
+#endif /* BW1_COMPAT_DSOUND_H */
