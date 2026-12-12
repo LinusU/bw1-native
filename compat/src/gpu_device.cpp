@@ -923,6 +923,7 @@ void Flush(bool wait)
 		{
 			PipeKey k;
 			k.swapchain_target = 1;
+			k.topology = TOPO_TRISTRIP; // the present quad is laid out as a strip
 			k.cull = 1;
 			SDL_GPUGraphicsPipeline* p = GetPipeline(k);
 			if (p)
