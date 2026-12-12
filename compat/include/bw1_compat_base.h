@@ -27,8 +27,10 @@
 #define _fastcall
 #endif
 #define __declspec(x) BW1_DECLSPEC_##x
-#define BW1_DECLSPEC_dllexport
-#define BW1_DECLSPEC_dllimport
+// Each Lionhead DLL module is compiled with hidden visibility and prelinked on its own, so only what
+// it exports is shared with the rest of the game (see CMakeLists.txt).
+#define BW1_DECLSPEC_dllexport __attribute__((visibility("default")))
+#define BW1_DECLSPEC_dllimport __attribute__((visibility("default")))
 #define BW1_DECLSPEC_naked __attribute__((naked))
 #define BW1_DECLSPEC_noreturn __attribute__((noreturn))
 #define BW1_DECLSPEC_novtable

@@ -97,9 +97,27 @@ if(BW1_DEFAULT_GAME_DIR)
   target_compile_definitions(bw1_main PRIVATE BW1_DEFAULT_GAME_DIR="${BW1_DEFAULT_GAME_DIR}")
 endif()
 
+# The game ships LHAudio, LHLog and LHMultiplayer as DLLs, each with its own copies of shared code
+# (LHFile, GameSpy, ...). Each is compiled with hidden visibility and prelinked into one object, so
+# only its dllexport symbols are visible to the rest of the game, as with the real DLLs.
+set(BW1_DLL_MODULES LHAudio LHLog LHMultiplayer)
 set(BW1_ALL_OBJECTS $<TARGET_OBJECTS:bw1_main> $<TARGET_OBJECTS:bw1_compat> $<TARGET_OBJECTS:bw1_fork_native>)
 foreach(lib ${BW1_UNIT_LIBS})
-  list(APPEND BW1_ALL_OBJECTS $<TARGET_OBJECTS:bw1_${lib}>)
+  if(lib IN_LIST BW1_DLL_MODULES)
+    target_compile_options(bw1_${lib} PRIVATE -fvisibility=hidden)
+    set(module_object ${CMAKE_BINARY_DIR}/modules/${lib}.o)
+    add_custom_command(
+      OUTPUT ${module_object}
+      COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/modules
+      COMMAND ld -r -arch arm64 -o ${module_object} $<TARGET_OBJECTS:bw1_${lib}>
+      DEPENDS $<TARGET_OBJECTS:bw1_${lib}>
+      COMMAND_EXPAND_LISTS
+      COMMENT "Prelinking the ${lib} module")
+    set_source_files_properties(${module_object} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
+    list(APPEND BW1_ALL_OBJECTS ${module_object})
+  else()
+    list(APPEND BW1_ALL_OBJECTS $<TARGET_OBJECTS:bw1_${lib}>)
+  endif()
 endforeach()
 set(BW1_LINK_LIBS SDL3::SDL3 ZLIB::ZLIB "-framework CoreFoundation")
 
@@ -113,8 +131,7 @@ set(BW1_GEN_DIR ${CMAKE_BINARY_DIR}/generated)
 add_custom_command(
   OUTPUT ${BW1_GEN_DIR}/trap_stubs.S ${BW1_GEN_DIR}/missing.txt
   COMMAND ${CMAKE_COMMAND} -E make_directory ${BW1_GEN_DIR}
-  COMMAND sh -c "nm -u $<TARGET_FILE:bw1_probe> > ${BW1_GEN_DIR}/undefined.txt"
-  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py ${BW1_GEN_DIR}/undefined.txt
+  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py $<TARGET_FILE:bw1_probe>
           --version ${BW1_VERSION} --out-dir ${BW1_GEN_DIR}
   DEPENDS bw1_probe ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py
   COMMENT "Generating trap stubs for missing symbols")
