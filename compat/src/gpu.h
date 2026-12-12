@@ -117,13 +117,24 @@ bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out);
 // Saves the frame of the next present (the game-space image, before letterboxing) to `path` as a PNG.
 void SaveNextPresent(const char* path);
 
-// Window mapping of the last present: the letterboxed rectangle in window pixels and the source size.
+// Window mapping of the last present: the letterboxed rectangle in swapchain pixels, the source size, and
+// the window size in points and the swapchain size in pixels at the time (their ratio is the pixel density).
 struct PresentInfo
 {
 	float x = 0, y = 0, w = 0, h = 0;
 	int src_w = 0, src_h = 0;
+	int win_w = 0, win_h = 0;
+	int pix_w = 0, pix_h = 0;
 };
 PresentInfo LastPresent();
+
+// The one place that maps between window coordinates (points, as SDL reports the mouse) and game
+// coordinates (the back buffer), through the same letterbox the present uses. False until something has
+// been presented. The results are not clamped.
+bool WindowToGame(float wx, float wy, float* gx, float* gy);
+bool GameToWindow(float gx, float gy, float* wx, float* wy);
+// How many game pixels one window point covers, per axis (1 when nothing has been presented).
+void WindowToGameScale(float* sx, float* sy);
 
 // Per-process statistics, logged once a second when BW1_GFX_LOG is set.
 struct Stats

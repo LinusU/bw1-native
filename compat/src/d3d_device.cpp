@@ -1448,13 +1448,11 @@ HRESULT Direct3D::CreateDevice(REFCLSID kind, LPDIRECTDRAWSURFACE7 s, LPDIRECT3D
 
 bool WindowToScreen(float wx, float wy, int* sx, int* sy)
 {
-	gpu::PresentInfo p = gpu::LastPresent();
-	if (p.w <= 0 || p.h <= 0 || p.src_w <= 0 || p.src_h <= 0)
+	float gx, gy;
+	if (!gpu::WindowToGame(wx, wy, &gx, &gy))
 		return false;
-	float fx = (wx - p.x) * p.src_w / p.w;
-	float fy = (wy - p.y) * p.src_h / p.h;
-	*sx = (int)std::floor(fx);
-	*sy = (int)std::floor(fy);
+	*sx = (int)std::floor(gx);
+	*sy = (int)std::floor(gy);
 	return true;
 }
 

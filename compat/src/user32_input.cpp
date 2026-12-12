@@ -5,6 +5,7 @@
 #include "headless.h"
 #include "user32_internal.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -27,8 +28,10 @@ float g_wheelRemainder = 0;
 struct Warp
 {
 	bool pending = false;
-	int x = 0, y = 0;
+	float x = 0, y = 0; // window coordinates (points)
 } g_warp;
+// Sub-pixel remainder of the relative motion, in game pixels.
+float g_deltaRemainderX = 0, g_deltaRemainderY = 0;
 // A warp requested off the UI thread, carried out by the next pump.
 std::atomic<bool> g_deferredWarp{false};
 std::atomic<int> g_deferredWarpX{0}, g_deferredWarpY{0};
@@ -185,19 +188,57 @@ void HandleKey(Window* window, const SDL_KeyboardEvent& key)
 	}
 }
 
+// Window coordinates (points) to game coordinates, through the letterbox the present uses, clamped to the
+// client area. Before the first present the window is taken to show the client area edge to edge.
+void ClientFromWindow(Window* window, float wx, float wy, int* x, int* y)
+{
+	float gx = wx, gy = wy;
+	if (!gpu::WindowToGame(wx, wy, &gx, &gy))
+	{
+		int ww = 0, wh = 0;
+		SDL_GetWindowSize(window->sdl, &ww, &wh);
+		if (ww > 0 && wh > 0)
+		{
+			gx = wx * window->width / ww;
+			gy = wy * window->height / wh;
+		}
+	}
+	*x = std::clamp((int)std::floor(gx), 0, std::max(window->width - 1, 0));
+	*y = std::clamp((int)std::floor(gy), 0, std::max(window->height - 1, 0));
+}
+
+// Game coordinates to window coordinates (points); the inverse of ClientFromWindow.
+void WindowFromClient(Window* window, float gx, float gy, float* wx, float* wy)
+{
+	if (gpu::GameToWindow(gx, gy, wx, wy))
+		return;
+	int ww = 0, wh = 0;
+	SDL_GetWindowSize(window->sdl, &ww, &wh);
+	*wx = window->width > 0 ? gx * ww / window->width : gx;
+	*wy = window->height > 0 ? gy * wh / window->height : gy;
+}
+
 void HandleMotion(Window* window, const SDL_MouseMotionEvent& motion)
 {
 	InputState& in = Input();
-	int x = (int)std::floor(motion.x);
-	int y = (int)std::floor(motion.y);
+	int x, y;
+	ClientFromWindow(window, motion.x, motion.y, &x, &y);
 	in.mouseX = x;
 	in.mouseY = y;
-	if (g_warp.pending && x == g_warp.x && y == g_warp.y)
+	if (g_warp.pending && std::fabs(motion.x - g_warp.x) < 1.5f && std::fabs(motion.y - g_warp.y) < 1.5f)
 		g_warp.pending = false;
 	else
 	{
-		in.deltaX += (int)std::lround(motion.xrel);
-		in.deltaY += (int)std::lround(motion.yrel);
+		// Relative motion is scaled like positions, so the pointer covers the same game distance.
+		float sx, sy;
+		gpu::WindowToGameScale(&sx, &sy);
+		g_deltaRemainderX += motion.xrel * sx;
+		g_deltaRemainderY += motion.yrel * sy;
+		int dx = (int)std::lround(g_deltaRemainderX), dy = (int)std::lround(g_deltaRemainderY);
+		g_deltaRemainderX -= (float)dx;
+		g_deltaRemainderY -= (float)dy;
+		in.deltaX += dx;
+		in.deltaY += dy;
 	}
 	Post(ToHandle(window), WM_MOUSEMOVE, (WPARAM)ButtonFlags(), PointParam(x, y));
 }
@@ -205,8 +246,8 @@ void HandleMotion(Window* window, const SDL_MouseMotionEvent& motion)
 void HandleButton(Window* window, const SDL_MouseButtonEvent& button)
 {
 	InputState& in = Input();
-	int x = (int)std::floor(button.x);
-	int y = (int)std::floor(button.y);
+	int x, y;
+	ClientFromWindow(window, button.x, button.y, &x, &y);
 	in.mouseX = x;
 	in.mouseY = y;
 
@@ -377,8 +418,10 @@ void WarpTo(int x, int y)
 	Window* window = MainWindow();
 	if (!window || !window->sdl)
 		return;
-	g_warp = {true, x, y};
-	SDL_WarpMouseInWindow(window->sdl, (float)x, (float)y);
+	float wx, wy;
+	WindowFromClient(window, (float)x, (float)y, &wx, &wy);
+	g_warp = {true, wx, wy};
+	SDL_WarpMouseInWindow(window->sdl, wx, wy);
 }
 
 // Scripted input for automated runs: BW1_INPUT_SCRIPT=<file>. One action per line, injected as SDL events

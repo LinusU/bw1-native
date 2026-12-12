@@ -384,7 +384,43 @@ Guard::~Guard() { g_mutex.unlock(); }
 bool IsInitialized() { return S.ok; }
 SDL_GPUDevice* Device() { return S.device; }
 Stats& GetStats() { return S.stats; }
-PresentInfo LastPresent() { return S.last_present; }
+static std::mutex g_present_mutex; // the UI thread reads the mapping while a render thread presents
+PresentInfo LastPresent()
+{
+	std::lock_guard<std::mutex> lock(g_present_mutex);
+	return S.last_present;
+}
+
+bool WindowToGame(float wx, float wy, float* gx, float* gy)
+{
+	PresentInfo p = LastPresent();
+	if (p.w <= 0 || p.h <= 0 || p.src_w <= 0 || p.src_h <= 0 || p.win_w <= 0 || p.win_h <= 0)
+		return false;
+	float px = wx * p.pix_w / p.win_w, py = wy * p.pix_h / p.win_h;
+	*gx = (px - p.x) * p.src_w / p.w;
+	*gy = (py - p.y) * p.src_h / p.h;
+	return true;
+}
+
+bool GameToWindow(float gx, float gy, float* wx, float* wy)
+{
+	PresentInfo p = LastPresent();
+	if (p.w <= 0 || p.h <= 0 || p.src_w <= 0 || p.src_h <= 0 || p.pix_w <= 0 || p.pix_h <= 0)
+		return false;
+	*wx = (p.x + gx * p.w / p.src_w) * p.win_w / p.pix_w;
+	*wy = (p.y + gy * p.h / p.src_h) * p.win_h / p.pix_h;
+	return true;
+}
+
+void WindowToGameScale(float* sx, float* sy)
+{
+	PresentInfo p = LastPresent();
+	*sx = *sy = 1;
+	if (p.w <= 0 || p.h <= 0 || p.src_w <= 0 || p.src_h <= 0 || p.win_w <= 0 || p.win_h <= 0)
+		return;
+	*sx = (float)p.pix_w / p.win_w * p.src_w / p.w;
+	*sy = (float)p.pix_h / p.win_h * p.src_h / p.h;
+}
 
 bool Init()
 {
@@ -774,7 +810,10 @@ void Flush(bool wait)
 			float scale = std::min((float)swap_w / present.sw, (float)swap_h / present.sh);
 			float dw = present.sw * scale, dh = present.sh * scale;
 			float dx = ((float)swap_w - dw) * 0.5f, dy = ((float)swap_h - dh) * 0.5f;
-			S.last_present = {dx, dy, dw, dh, present.sw, present.sh};
+			int win_w = 0, win_h = 0;
+			SDL_GetWindowSize(S.window, &win_w, &win_h);
+			std::lock_guard<std::mutex> lock(g_present_mutex);
+			S.last_present = {dx, dy, dw, dh, present.sw, present.sh, win_w, win_h, (int)swap_w, (int)swap_h};
 			// Quad in the letterboxed viewport; the shader's rt is the viewport size.
 			float u0 = (float)present.sx / present.tex_w, u1 = (float)(present.sx + present.sw) / present.tex_w;
 			float v0 = (float)present.sy / present.tex_h, v1 = (float)(present.sy + present.sh) / present.tex_h;
