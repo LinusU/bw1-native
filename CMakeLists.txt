@@ -66,7 +66,7 @@ target_compile_options(bw1_decomp_flags INTERFACE
   # MSVC 6 C++: no two-phase lookup, implicit typename, forward enums. -fms-compatibility drops
   # __GNUC__, which makes the macOS SDK declare an incompatible va_list, so it is restored.
   $<$<COMPILE_LANGUAGE:CXX>:-fms-compatibility -fms-compatibility-version=19.40 -fdelayed-template-parsing -D__GNUC__=4 -D__GNUC_MINOR__=2>
-  $<$<COMPILE_LANGUAGE:CXX>:-Wno-c++11-narrowing -Wno-register>)
+  $<$<COMPILE_LANGUAGE:CXX>:-Wno-c++11-narrowing -Wno-register -Wno-address-of-temporary>)
 target_link_libraries(bw1_decomp_flags INTERFACE SDL3::SDL3 ZLIB::ZLIB)
 
 if(BW1_SANITIZE)
