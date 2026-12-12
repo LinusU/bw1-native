@@ -23,6 +23,9 @@
 
 BW1_EXTERN_C_BEGIN
 
+/* ---- <io.h> ---- */
+int _unlink(const char* path);
+
 /* ---- <string.h> ---- */
 int _stricmp(const char* a, const char* b);
 int _strcmpi(const char* a, const char* b);
@@ -55,7 +58,6 @@ int _access(const char* path, int mode);
 int _finite(double x);
 int _isnan(double x);
 int _isinf(double x);
-int32_t _ftol(double x);
 unsigned int _controlfp(unsigned int newValue, unsigned int mask);
 
 /* ---- <time.h> ---- */

@@ -404,15 +404,6 @@ extern "C" int _isinf(double x)
 	return isinf(x) ? 1 : 0;
 }
 
-extern "C" int32_t _ftol(double x)
-{
-	/* Truncating conversion. Out-of-range values give the x86 "integer indefinite" value. */
-	if (!(x > -2147483649.0 && x < 2147483648.0))
-	{
-		return INT32_MIN;
-	}
-	return static_cast<int32_t>(x);
-}
 
 extern "C" unsigned int _controlfp(unsigned int newValue, unsigned int mask)
 {
