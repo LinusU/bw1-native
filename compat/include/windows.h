@@ -20,5 +20,6 @@
 #include "winuser_compat.h"
 #include "wingdi_compat.h"
 #include "objbase.h"
+#include "mmsystem.h"
 
 #endif /* BW1_COMPAT_WINDOWS_H */
