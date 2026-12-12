@@ -130,8 +130,7 @@ bool Surface::AllocMemory()
 	if (!fmt.IsDXT())
 		pitch = (pitch + 3) & ~3;
 	mem_bytes = fmt.IsDXT() ? ImageBytes(fmt, w, h) : (size_t)pitch * h;
-	mem_low = is_primary || is_back;
-	mem = AllocSurfaceMemory(mem_bytes, mem_low);
+	mem = AllocSurfaceMemory(mem_bytes);
 	return mem != nullptr;
 }
 
@@ -685,7 +684,6 @@ HRESULT Surface::Flip(LPDIRECTDRAWSURFACE7, DWORD)
 	HRESULT hr = PresentSurface(back, all);
 	std::swap(mem, back->mem);
 	std::swap(mem_bytes, back->mem_bytes);
-	std::swap(mem_low, back->mem_low);
 	std::swap(tex, back->tex);
 	std::swap(tex_rt, back->tex_rt);
 	std::swap(cpu_valid, back->cpu_valid);

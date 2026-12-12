@@ -33,7 +33,7 @@ void LogF(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // Surface memory below 4 GiB when the process was linked with a small __PAGEZERO (the decomp keeps some
 // surface addresses in 32 bits); otherwise ordinary heap memory.
-uint8_t* AllocSurfaceMemory(size_t bytes, bool prefer_low32);
+uint8_t* AllocSurfaceMemory(size_t bytes);
 void FreeSurfaceMemory(uint8_t* p, size_t bytes);
 
 class Palette final : public IDirectDrawPalette
@@ -82,7 +82,6 @@ public:
 	int pitch = 0;
 	uint8_t* mem = nullptr;
 	size_t mem_bytes = 0;
-	bool mem_low = false;
 	uint32_t desc_flags = 0;
 	uint32_t mip_count = 0;
 

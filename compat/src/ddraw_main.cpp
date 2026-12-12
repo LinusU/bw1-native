@@ -42,54 +42,16 @@ bool IsIUnknown(REFIID a) { return IsIID(a, kIID_IUnknown); }
 
 // --- surface memory ---------------------------------------------------------------------------------
 
-uint8_t* AllocSurfaceMemory(size_t bytes, bool prefer_low32)
+uint8_t* AllocSurfaceMemory(size_t bytes)
 {
 	bytes = (bytes + 15) & ~(size_t)15;
 	if (bytes == 0)
 		bytes = 16;
-	if (prefer_low32)
-	{
-		// Only possible when the executable was linked with a small __PAGEZERO; ask the kernel for a
-		// low address and keep it only if the whole block is below 4 GiB.
-		static uintptr_t next_hint = 0x10000000;
-		for (int attempt = 0; attempt < 8; attempt++)
-		{
-			void* want = (void*)next_hint;
-			void* p = mmap(want, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-			if (p != MAP_FAILED)
-			{
-				if ((uintptr_t)p + bytes < 0x100000000ull)
-				{
-					next_hint = ((uintptr_t)p + bytes + 0xfffff) & ~(uintptr_t)0xfffff;
-					return (uint8_t*)p;
-				}
-				munmap(p, bytes);
-			}
-			next_hint += 0x4000000;
-			if (next_hint + bytes >= 0x100000000ull)
-				break;
-		}
-		static bool warned = false;
-		if (!warned)
-		{
-			warned = true;
-			LogF("no memory below 4 GiB (link with -Wl,-pagezero_size,0x4000 to get it); screen surface "
-			     "addresses will not fit in 32 bits");
-		}
-	}
-	void* p = calloc(1, bytes);
-	return (uint8_t*)p;
+	return (uint8_t*)calloc(1, bytes);
 }
 
-void FreeSurfaceMemory(uint8_t* p, size_t bytes)
+void FreeSurfaceMemory(uint8_t* p, size_t)
 {
-	if (!p)
-		return;
-	if ((uintptr_t)p < 0x100000000ull)
-	{
-		munmap(p, (bytes + 15) & ~(size_t)15);
-		return;
-	}
 	free(p);
 }
 
