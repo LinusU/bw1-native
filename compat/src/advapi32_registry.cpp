@@ -569,8 +569,11 @@ LONG WINAPI RegEnumValueA(HKEY hKey, DWORD dwIndex, LPSTR lpValueName, LPDWORD l
 		return ERROR_MORE_DATA;
 	}
 	strcpy(lpValueName, value.name.c_str());
-	*lpcchValueName = static_cast<DWORD>(value.name.size());
-	return CopyData(value, lpType, lpData, lpcbData);
+	LONG result = CopyData(value, lpType, lpData, lpcbData);
+	// A short data buffer leaves the name size alone, so callers can retry with the same name buffer size.
+	if (result != ERROR_MORE_DATA)
+		*lpcchValueName = static_cast<DWORD>(value.name.size());
+	return result;
 }
 
 LONG WINAPI RegQueryInfoKeyA(HKEY hKey, LPSTR lpClass, LPDWORD lpcchClass, LPDWORD lpReserved, LPDWORD lpcSubKeys,
