@@ -23,6 +23,8 @@ int g_showCount = 0;
 HCURSOR g_cursor = nullptr;
 bool g_cursorSet = false;
 float g_wheelRemainder = 0;
+// When the window lost focus (SDL_GetTicks, never 0) and the loss has not been passed on yet; 0 if none.
+Uint64 g_focusLostAt = 0;
 // SetCursorPos asks SDL to warp the pointer, which SDL reports as a motion event; DirectInput's raw
 // deltas must not see it.
 struct Warp
@@ -303,6 +305,24 @@ void HandleWheel(Window* window, const SDL_MouseWheelEvent& wheel)
 	Post(ToHandle(window), WM_MOUSEWHEEL, wParam, PointParam(in.mouseX, in.mouseY));
 }
 
+// How long a loss of focus must last before the game is told it was deactivated.
+constexpr Uint64 kFocusLossGraceMs = 250;
+
+void DeliverFocusLoss(Window* window)
+{
+	if (!g_focusLostAt || SDL_GetTicks() - g_focusLostAt < kFocusLossGraceMs)
+		return;
+	g_focusLostAt = 0;
+	if (SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_INPUT_FOCUS)
+		return;
+	HWND hwnd = ToHandle(window);
+	SetAppActive(false);
+	ReleaseAllInput();
+	Post(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+	Post(hwnd, WM_ACTIVATEAPP, FALSE, 0);
+	Post(hwnd, WM_KILLFOCUS, 0, 0);
+}
+
 void HandleWindowEvent(Window* window, const SDL_Event& event)
 {
 	HWND hwnd = ToHandle(window);
@@ -312,6 +332,12 @@ void HandleWindowEvent(Window* window, const SDL_Event& event)
 		Post(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
 		break;
 	case SDL_EVENT_WINDOW_FOCUS_GAINED:
+		// Focus that comes back within the grace period never was lost as far as the game can tell.
+		if (g_focusLostAt)
+		{
+			g_focusLostAt = 0;
+			break;
+		}
 		SetAppActive(true);
 		Post(hwnd, WM_ACTIVATEAPP, TRUE, 0);
 		Post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
@@ -320,11 +346,10 @@ void HandleWindowEvent(Window* window, const SDL_Event& event)
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
 		if (bw1::Headless())
 			break;
-		SetAppActive(false);
-		ReleaseAllInput();
-		Post(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
-		Post(hwnd, WM_ACTIVATEAPP, FALSE, 0);
-		Post(hwnd, WM_KILLFOCUS, 0, 0);
+		// Entering or leaving native fullscreen moves the window between Spaces, which can drop and
+		// regain focus within a few frames. The loss is only passed on (by DeliverFocusLoss) if it lasts.
+		if (!g_focusLostAt)
+			g_focusLostAt = SDL_GetTicks() | 1;
 		break;
 	case SDL_EVENT_WINDOW_RESIZED:
 		// The client area stays the size the game chose; the presented image is scaled to the window instead
@@ -691,7 +716,7 @@ void Pump(int waitMs)
 		WarpTo(g_deferredWarpX, g_deferredWarpY);
 	script::Run();
 	// A pending script step must not wait behind a long blocking wait for events.
-	if (waitMs > 10 && script::Active())
+	if (waitMs > 10 && (script::Active() || g_focusLostAt))
 		waitMs = 10;
 	SDL_Event event;
 	bool have = waitMs > 0 ? SDL_WaitEventTimeout(&event, waitMs) : SDL_PollEvent(&event);
@@ -700,6 +725,9 @@ void Pump(int waitMs)
 		Handle(event);
 		have = SDL_PollEvent(&event);
 	}
+	if (g_focusLostAt)
+		if (Window* window = MainWindow(); window && window->sdl)
+			DeliverFocusLoss(window);
 }
 } // namespace bw1::user32
 
