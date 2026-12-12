@@ -32,24 +32,3 @@ HRESULT CoCreateInstance(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsContex
 	ReportUnregisteredClass(rclsid);
 	return REGDB_E_CLASSNOTREG;
 }
-
-// Converts a FILETIME (100 ns ticks since 1601) to MS-DOS date and time, using the value as given
-// (no time-zone conversion, as with FileTimeToDosDateTime). Fails for years outside 1980-2107.
-BOOL CoFileTimeToDosDateTime(const FILETIME* file_time, WORD* dos_date, WORD* dos_time)
-{
-	if (file_time == NULL || dos_date == NULL || dos_time == NULL)
-		return FALSE;
-	uint64_t ticks = (static_cast<uint64_t>(file_time->dwHighDateTime) << 32) | file_time->dwLowDateTime;
-	// Seconds between 1601-01-01 and 1970-01-01.
-	const int64_t epoch_offset = 11644473600LL;
-	time_t        seconds = static_cast<time_t>(static_cast<int64_t>(ticks / 10000000ULL) - epoch_offset);
-	struct tm     parts;
-	if (gmtime_r(&seconds, &parts) == NULL)
-		return FALSE;
-	int year = parts.tm_year + 1900;
-	if (year < 1980 || year > 2107)
-		return FALSE;
-	*dos_date = static_cast<WORD>(((year - 1980) << 9) | ((parts.tm_mon + 1) << 5) | parts.tm_mday);
-	*dos_time = static_cast<WORD>((parts.tm_hour << 11) | (parts.tm_min << 5) | (parts.tm_sec / 2));
-	return TRUE;
-}
