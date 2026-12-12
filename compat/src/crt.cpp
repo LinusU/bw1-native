@@ -157,7 +157,8 @@ extern "C" char* _strdup(const char* s)
 	return copy;
 }
 
-extern "C" char* _strlwr(char* s)
+// GameSpy's nonport.c defines its own copy on non-Windows targets.
+extern "C" __attribute__((weak)) char* _strlwr(char* s)
 {
 	for (char* p = s; *p != '\0'; ++p)
 	{
@@ -166,7 +167,7 @@ extern "C" char* _strlwr(char* s)
 	return s;
 }
 
-extern "C" char* _strupr(char* s)
+extern "C" __attribute__((weak)) char* _strupr(char* s)
 {
 	for (char* p = s; *p != '\0'; ++p)
 	{
