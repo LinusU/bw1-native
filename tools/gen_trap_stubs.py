@@ -197,6 +197,19 @@ def main():
     for i, (s, d, where, _o) in enumerate(funcs):
         asm.append(f'Lf{i}: .asciz "{(d + where).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"')
 
+    # RTTI of a class whose key function is missing: a type_info without base classes still gives
+    # typeid() identity and a name. The class cannot be instantiated anyway (its vtable traps).
+    rtti = [x for x in datas if x[0].startswith("__ZTI")]
+    datas = [x for x in datas if not x[0].startswith("__ZTI")]
+    asm += ["\t.section __DATA,__const"]
+    for i, (s, d, where, orig) in enumerate(rtti):
+        mangled = s[len("__ZTI"):]
+        asm += [f"\t.globl {s}", "\t.p2align 3", f"{s}:",
+                "\t.quad __ZTVN10__cxxabiv117__class_type_infoE+16", f"\t.quad Lrtti_name{i}"]
+    asm.append("\t.section __TEXT,__const")
+    for i, (s, d, where, orig) in enumerate(rtti):
+        asm.append(f'Lrtti_name{i}: .asciz "{s[len("__ZTI"):]}"')
+
     # Scalar globals whose defining unit is not compiled yet get their original initial value, so the
     # game runs on; everything else stays unmapped and traps on first access.
     image = OriginalImage(DECOMP / "orig" / a.version / "runblack-decrypted.exe")
@@ -223,7 +236,7 @@ def main():
 
     with open(out / "missing.txt", "w") as f:
         f.write(f"# {len(funcs)} missing functions, {len(datas)} missing data symbols, "
-                f"{len(scalars)} scalars initialised from {a.version}\n")
+                f"{len(scalars)} scalars initialised from {a.version}, {len(rtti)} type_infos synthesised\n")
         for kind, lst in (("F", funcs), ("D", datas), ("S", [x[:4] for x in scalars])):
             for s, d, where, _o in lst:
                 f.write(f"{kind} {d}{where}\n")
