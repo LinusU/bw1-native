@@ -1,6 +1,6 @@
 /* QSound QMixer (QSWaveMix) API, as used by the LHAudio sources. Only the names the decomp uses
- * are declared. Flag values are local to this port: nothing here talks to a real QMixer, and the
- * functions are trap stubs until a native mixer is written on SDL. */
+ * are declared. Flag values are local to this port. The implementation is qmixer.cpp, a software
+ * mixer on SDL audio. */
 #ifndef BW1_COMPAT_QMIXER_H
 #define BW1_COMPAT_QMIXER_H
 
@@ -16,7 +16,9 @@ extern "C" {
 
 typedef struct HQMIXER__* HQMIXER;
 
-/* A loaded wave. The decomp reads its PCM format (wave->pcm.wf) for the sample's frequency. */
+/* A loaded wave. The decomp reads its PCM format (wave->pcm.wf) for the sample's frequency. The
+ * sample data behind `data` belongs to qmixer.cpp. */
+struct QMixWaveData;
 typedef struct MIXWAVE
 {
 	union
@@ -27,6 +29,7 @@ typedef struct MIXWAVE
 			WORD         wBitsPerSample;
 		} pcm;
 	};
+	struct QMixWaveData* data;
 } MIXWAVE;
 
 typedef struct QSVECTOR
