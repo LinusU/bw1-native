@@ -95,6 +95,10 @@ typedef IUnknown* LPUNKNOWN;
 #define CLSCTX_INPROC (CLSCTX_INPROC_SERVER | CLSCTX_INPROC_HANDLER)
 #define CLSCTX_ALL (CLSCTX_INPROC_SERVER | CLSCTX_INPROC_HANDLER | CLSCTX_LOCAL_SERVER | CLSCTX_REMOTE_SERVER)
 
+/* Returned by CoCreateInstance for a class that is not registered (the native port has no COM
+ * servers, so every class is unregistered). */
+#define REGDB_E_CLASSNOTREG ((HRESULT)0x80040154L)
+
 #define COINIT_MULTITHREADED 0x0
 #define COINIT_APARTMENTTHREADED 0x2
 #define COINIT_DISABLE_OLE1DDE 0x4
