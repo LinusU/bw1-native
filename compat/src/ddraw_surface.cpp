@@ -629,10 +629,12 @@ HRESULT Surface::Lock(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags, HANDLE)
 	gpu::Guard g;
 	if (!desc)
 		return DDERR_INVALIDPARAMS;
-	if (is_z || !mem)
-		return DDERR_UNSUPPORTED;
 	if (locked)
 		return DDERR_SURFACEBUSY;
+	if (is_z)
+		return LockZ(rect, desc, flags);
+	if (!mem)
+		return DDERR_UNSUPPORTED;
 	if (!(flags & DDLOCK_DISCARDCONTENTS))
 	{
 		if (!SyncToCPU())
@@ -656,6 +658,54 @@ HRESULT Surface::Lock(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags, HANDLE)
 	desc->lpSurface = mem + offset;
 	locked = true;
 	lock_readonly = (flags & DDLOCK_READONLY) != 0;
+	return DD_OK;
+}
+
+// Z buffer lock: reads the depth texture back (D32 float, 0 near to 1 far) and converts it to the surface's
+// integer format in `mem`. Writes through the lock are not copied back to the GPU.
+HRESULT Surface::LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags)
+{
+	uint32_t bytes = fmt.bpp / 8;
+	if (!mem)
+	{
+		pitch = (int)(w * bytes);
+		mem_bytes = (size_t)pitch * h;
+		mem = AllocSurfaceMemory(mem_bytes);
+		if (!mem)
+			return DDERR_OUTOFMEMORY;
+	}
+	if (!(flags & DDLOCK_DISCARDCONTENTS))
+	{
+		std::vector<float> z((size_t)w * h, 1.0f);
+		if (depth_tex && !gpu::Download(depth_tex, w, h, (uint8_t*)z.data()))
+			return DDERR_SURFACELOST;
+		uint32_t max = fmt.bpp == 16 ? 0xffffu : fmt.zbits >= 32 ? 0xffffffffu : (1u << fmt.zbits) - 1;
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+			{
+				float f = std::min(std::max(z[(size_t)y * w + x], 0.0f), 1.0f);
+				uint32_t v = (uint32_t)((double)f * max + 0.5);
+				uint8_t* p = mem + (size_t)y * pitch + (size_t)x * bytes;
+				if (bytes == 2)
+					*(uint16_t*)p = (uint16_t)v;
+				else
+					*(uint32_t*)p = v;
+			}
+	}
+	GetDesc(desc);
+	desc->dwFlags |= DDSD_LPSURFACE | DDSD_PITCH;
+	desc->lPitch = pitch;
+	size_t offset = 0;
+	if (rect)
+	{
+		if (rect->left < 0 || rect->top < 0 || rect->right > w || rect->bottom > h || rect->right <= rect->left ||
+		    rect->bottom <= rect->top)
+			return DDERR_INVALIDRECT;
+		offset = (size_t)rect->top * pitch + (size_t)rect->left * bytes;
+	}
+	desc->lpSurface = mem + offset;
+	locked = true;
+	lock_readonly = true;
 	return DD_OK;
 }
 

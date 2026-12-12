@@ -112,6 +112,7 @@ public:
 	bool force_rt = false;
 
 	bool AllocMemory();
+	HRESULT LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags);
 	// Makes the CPU memory current (flushes and downloads from the GPU when needed).
 	bool SyncToCPU();
 	// Makes the GPU texture current (uploads when needed). `rt` requests render-target usage.
