@@ -239,7 +239,7 @@ HWND WINAPI CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindow
 		return nullptr;
 	}
 	SDL_StartTextInput(window->sdl);
-	if (bw1::WantFullscreen())
+	if (bw1::WantFullscreen() && !bw1::Headless())
 		SDL_SetWindowFullscreen(window->sdl, true);
 
 	HWND hwnd = ToHandle(AddVirtualWindow(std::move(window)));
@@ -305,7 +305,7 @@ BOOL WINAPI IsWindowVisible(HWND hWnd)
 BOOL WINAPI IsIconic(HWND hWnd)
 {
 	Window* window = Find(hWnd);
-	return window && window->sdl && (SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_MINIMIZED);
+	return window && window->sdl && !bw1::Headless() && (SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_MINIMIZED);
 }
 
 BOOL WINAPI EnableWindow(HWND hWnd, BOOL bEnable)
@@ -337,14 +337,14 @@ BOOL WINAPI ShowWindow(HWND hWnd, int nCmdShow)
 	case SW_SHOWMINNOACTIVE:
 	case SW_FORCEMINIMIZE:
 		window->visible = true;
-		if (window->sdl)
+		if (window->sdl && !bw1::Headless())
 			SDL_MinimizeWindow(window->sdl);
 		break;
 	case SW_MAXIMIZE:
 		BW1_UNIMPLEMENTED("ShowWindow(SW_MAXIMIZE)");
 	default: // SW_SHOWNORMAL, SW_SHOW, SW_RESTORE, SW_SHOWNA, SW_SHOWNOACTIVATE, SW_SHOWDEFAULT
 		window->visible = true;
-		if (window->sdl)
+		if (window->sdl && !bw1::Headless())
 		{
 			SDL_ShowWindow(window->sdl);
 			if (SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_MINIMIZED)
@@ -548,7 +548,7 @@ LRESULT WINAPI DefWindowProcA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 			SendTo(hWnd, WM_CLOSE, 0, 0);
 			break;
 		case SC_MINIMIZE:
-			if (window && window->sdl)
+			if (window && window->sdl && !bw1::Headless())
 				SDL_MinimizeWindow(window->sdl);
 			break;
 		case SC_RESTORE:

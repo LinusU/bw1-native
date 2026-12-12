@@ -1,4 +1,5 @@
 // SDL_gpu device, fixed-function pipelines and the per-frame command list. See gpu.h.
+#include "headless.h"
 #include "gpu.h"
 
 #include "platform.h"
@@ -85,6 +86,8 @@ struct State
 	SDL_GPUShader* vs = nullptr;
 	SDL_GPUShader* fs = nullptr;
 	SDL_GPUTextureFormat swap_format = SDL_GPU_TEXTUREFORMAT_INVALID;
+	SDL_GPUTexture* offscreen = nullptr; // headless present target
+	int offscreen_w = 0, offscreen_h = 0;
 	std::unordered_map<uint64_t, SDL_GPUGraphicsPipeline*> pipelines;
 	std::unordered_map<uint32_t, SDL_GPUSampler*> samplers;
 	SDL_GPUTexture* white = nullptr;
@@ -423,12 +426,19 @@ bool Init()
 		Log("SDL_CreateGPUDevice failed: %s", SDL_GetError());
 		return false;
 	}
-	if (!SDL_ClaimWindowForGPUDevice(S.device, window))
+	if (bw1::Headless())
 	{
-		Log("SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
-		return false;
+		S.swap_format = kColorFormat;
 	}
-	S.swap_format = SDL_GetGPUSwapchainTextureFormat(S.device, window);
+	else
+	{
+		if (!SDL_ClaimWindowForGPUDevice(S.device, window))
+		{
+			Log("SDL_ClaimWindowForGPUDevice failed: %s", SDL_GetError());
+			return false;
+		}
+		S.swap_format = SDL_GetGPUSwapchainTextureFormat(S.device, window);
+	}
 	SDL_GPUShaderFormat avail = SDL_GetGPUShaderFormats(S.device);
 	S.vs = MakeShader(avail, true);
 	S.fs = MakeShader(avail, false);
@@ -731,7 +741,30 @@ void Flush(bool wait)
 	{
 		present = S.cmds.back();
 		S.cmds.pop_back();
-		if (!SDL_WaitAndAcquireGPUSwapchainTexture(ex.cb, S.window, &swap, &swap_w, &swap_h))
+		if (bw1::Headless())
+		{
+			// No swapchain: present into an offscreen texture the size the window would have.
+			int ww = 0, wh = 0;
+			SDL_GetWindowSize(S.window, &ww, &wh);
+			if (ww <= 0 || wh <= 0)
+			{
+				ww = 800;
+				wh = 600;
+			}
+			if (!S.offscreen || S.offscreen_w != ww || S.offscreen_h != wh)
+			{
+				if (S.offscreen)
+					SDL_ReleaseGPUTexture(S.device, S.offscreen);
+				S.offscreen = MakeTexture(ww, wh, S.swap_format,
+				                          SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER);
+				S.offscreen_w = ww;
+				S.offscreen_h = wh;
+			}
+			swap = S.offscreen;
+			swap_w = (Uint32)ww;
+			swap_h = (Uint32)wh;
+		}
+		else if (!SDL_WaitAndAcquireGPUSwapchainTexture(ex.cb, S.window, &swap, &swap_w, &swap_h))
 		{
 			Log("swapchain acquire failed: %s", SDL_GetError());
 			swap = nullptr;

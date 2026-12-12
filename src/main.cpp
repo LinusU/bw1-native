@@ -30,6 +30,11 @@ int main(int argc, char* argv[])
 			gameDir = argv[++i];
 			continue;
 		}
+		if (arg == "--headless")
+		{
+			setenv("BW1_HEADLESS", "1", 1);
+			continue;
+		}
 		if (!arguments.empty())
 			arguments += ' ';
 		arguments += arg;

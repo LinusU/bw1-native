@@ -2,6 +2,7 @@
 //
 // Everything that touches SDL runs on the UI thread. The game's mouse thread polls GetAsyncKeyState and
 // GetCursorPos, so those answer from the state the pump caches in Input().
+#include "headless.h"
 #include "user32_internal.h"
 
 #include <cmath>
@@ -276,6 +277,8 @@ void HandleWindowEvent(Window* window, const SDL_Event& event)
 		Post(hwnd, WM_SETFOCUS, 0, 0);
 		break;
 	case SDL_EVENT_WINDOW_FOCUS_LOST:
+		if (bw1::Headless())
+			break;
 		SetAppActive(false);
 		ReleaseAllInput();
 		Post(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
@@ -291,6 +294,8 @@ void HandleWindowEvent(Window* window, const SDL_Event& event)
 		}
 		break;
 	case SDL_EVENT_WINDOW_MINIMIZED:
+		if (bw1::Headless())
+			break;
 		Post(hwnd, WM_SIZE, SIZE_MINIMIZED, 0);
 		break;
 	case SDL_EVENT_WINDOW_RESTORED:
