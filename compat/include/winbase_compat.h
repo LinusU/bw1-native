@@ -99,6 +99,23 @@
 #define FILE_FLAG_SEQUENTIAL_SCAN 0x08000000
 #define FILE_FLAG_DELETE_ON_CLOSE 0x04000000
 #define FILE_FLAG_BACKUP_SEMANTICS 0x02000000
+#define FILE_TYPE_UNKNOWN 0x0000
+#define FILE_TYPE_DISK 0x0001
+#define FILE_TYPE_CHAR 0x0002
+#define FILE_TYPE_PIPE 0x0003
+#ifndef ERROR_BUFFER_OVERFLOW
+#define ERROR_BUFFER_OVERFLOW 111L
+#endif
+#define MAX_COMPUTERNAME_LENGTH 15
+#define MAXIMUM_WAIT_OBJECTS 64
+#define STILL_ACTIVE 259
+#define PROCESSOR_ARCHITECTURE_INTEL 0
+#define PROCESSOR_INTEL_PENTIUM 586
+#define HEAP_REALLOC_IN_PLACE_ONLY 0x00000010
+#define GMEM_MODIFY 0x0080
+#define TIME_NOSECONDS 0x00000002
+#define TIME_NOTIMEMARKER 0x00000004
+#define TIME_FORCE24HOURFORMAT 0x00000008
 
 #define MOVEFILE_REPLACE_EXISTING 0x00000001
 #define MOVEFILE_COPY_ALLOWED 0x00000002
@@ -712,14 +729,14 @@ BW1_EXTERN_C_END
 #define RegQueryInfoKey RegQueryInfoKeyA
 
 #define SEM_FAILCRITICALERRORS 0x0001
-UINT WINAPI SetErrorMode(UINT uMode);
+BW1_EXTERN_C UINT WINAPI SetErrorMode(UINT uMode);
 #define HINSTANCE_ERROR 32
 
 WINBASEAPI BOOL WINAPI GetVolumeInformationA(LPCSTR lpRootPathName, LPSTR lpVolumeNameBuffer, DWORD nVolumeNameSize,
                                              LPDWORD lpVolumeSerialNumber, LPDWORD lpMaximumComponentLength,
                                              LPDWORD lpFileSystemFlags, LPSTR lpFileSystemNameBuffer,
                                              DWORD nFileSystemNameSize);
-WINBASEAPI BOOL WINAPI GetUserNameW(LPWSTR lpBuffer, LPDWORD pcbBuffer);
+BW1_EXTERN_C BOOL WINAPI GetUserNameW(LPWSTR lpBuffer, LPDWORD pcbBuffer);
 
 /* ---- Interlocked operations. The decomp passes both int and long (64-bit here) storage. ---- */
 #ifdef __cplusplus
@@ -752,7 +769,7 @@ typedef struct _BY_HANDLE_FILE_INFORMATION
 	DWORD    nFileIndexLow;
 } BY_HANDLE_FILE_INFORMATION, *PBY_HANDLE_FILE_INFORMATION, *LPBY_HANDLE_FILE_INFORMATION;
 
-WINBASEAPI BOOL WINAPI GetFileInformationByHandle(HANDLE hFile, LPBY_HANDLE_FILE_INFORMATION lpFileInformation);
+BW1_EXTERN_C BOOL WINAPI GetFileInformationByHandle(HANDLE hFile, LPBY_HANDLE_FILE_INFORMATION lpFileInformation);
 
 BW1_EXTERN_C void _sleep(DWORD milliseconds);
 
