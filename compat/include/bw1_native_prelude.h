@@ -17,6 +17,10 @@ extern
 #include <stddef.h>
 #include <stdint.h>
 
+/* __declspec(dllexport) must already map to default visibility in headers that are included before
+ * windows.h; otherwise the hidden-visibility DLL modules export nothing from them. */
+#include "bw1_compat_base.h"
+
 /* MSVC 6 has no placement operator new[]: `new (file, line) T[n]` resolves to the debug
  * operator new that LHWin.h declares. Forward the array form to it. */
 void* operator new(size_t size, const char* file_name, uint32_t line);
