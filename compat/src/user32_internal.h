@@ -68,6 +68,9 @@ Window* MainWindow();
 // Initialises SDL's video and event subsystems on first use and records the calling thread as the UI thread.
 void EnsureSDL();
 bool IsUIThread();
+// Keeps the SDL window at the aspect ratio of the client area while the user drags its edges, or lifts the
+// constraint (fullscreen letterboxes instead).
+void UpdateAspectRatio(Window* window, bool constrain);
 // Registers / forgets a Window object (the dialog code makes virtual ones).
 Window* AddVirtualWindow(std::unique_ptr<Window> window);
 void RemoveWindow(HWND hwnd);

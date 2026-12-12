@@ -81,11 +81,13 @@ void Resize(Window* window, int width, int height)
 	// window system gives the window (the user may resize it, or take it fullscreen).
 	if (window->sdl && !(SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_FULLSCREEN))
 	{
+		UpdateAspectRatio(window, false); // the old ratio must not bend the new size
 		SDL_SetWindowSize(window->sdl, width, height);
 		SDL_SyncWindow(window->sdl);
 	}
 	window->width = width;
 	window->height = height;
+	UpdateAspectRatio(window, true);
 	SendTo(ToHandle(window), WM_SIZE, SIZE_RESTORED, MAKELPARAM((WORD)width, (WORD)height));
 }
 } // namespace
@@ -104,6 +106,16 @@ void EnsureSDL()
 	}
 	g_uiThread = std::this_thread::get_id();
 	g_sdlReady = true;
+}
+
+void UpdateAspectRatio(Window* window, bool constrain)
+{
+	if (!window->sdl || window->width <= 0 || window->height <= 0)
+		return;
+	if (SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_FULLSCREEN)
+		constrain = false;
+	float ratio = constrain ? (float)window->width / window->height : 0.0f;
+	SDL_SetWindowAspectRatio(window->sdl, ratio, ratio);
 }
 
 bool IsUIThread() { return g_sdlReady && std::this_thread::get_id() == g_uiThread; }
@@ -251,6 +263,7 @@ HWND WINAPI CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindow
 	SDL_StartTextInput(window->sdl);
 	if (bw1::WantFullscreen() && !bw1::Headless())
 		SDL_SetWindowFullscreen(window->sdl, true);
+	UpdateAspectRatio(window.get(), true);
 
 	HWND hwnd = ToHandle(AddVirtualWindow(std::move(window)));
 	CREATESTRUCTA create = {};

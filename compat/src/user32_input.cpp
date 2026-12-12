@@ -364,6 +364,12 @@ void HandleWindowEvent(Window* window, const SDL_Event& event)
 	case SDL_EVENT_WINDOW_RESTORED:
 		Post(hwnd, WM_SIZE, SIZE_RESTORED, PointParam(window->width, window->height));
 		break;
+	case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+		UpdateAspectRatio(window, false);
+		break;
+	case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+		UpdateAspectRatio(window, true);
+		break;
 	case SDL_EVENT_WINDOW_EXPOSED:
 		window->needsPaint = true;
 		break;
