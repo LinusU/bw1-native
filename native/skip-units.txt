@@ -12,3 +12,6 @@ MFC/dllmodul.cpp
 src/zlib/*
 # MSVC delay-load helper: not applicable natively.
 LHMultiplayer/delayimp/delayhlp.cpp
+# LHLog's stack walker uses x86 structured exception handling and imagehlp; natively the
+# crash handler in compat/src/trap.cpp reports stacks instead.
+Lionhead/LHLog/ver4.0/LHDebugStack.cpp
