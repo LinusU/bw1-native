@@ -151,6 +151,19 @@ class OriginalImage:
         return raw.ljust(width, b"\0")  # .bss tail
 
 
+def lookup_orig(idx, d):
+    """The original-binary symbol record for a demangled name, or None when absent or ambiguous."""
+    orig = idx["full"].get(key_of(d)) or idx["short"].get(name_key(d)) or []
+    return orig[0] if len(orig) == 1 else (orig[0] if orig and all(o[1] == orig[0][1] for o in orig) else None)
+
+
+def where_of(orig, version):
+    if not orig:
+        return ""
+    mod = f" ({orig[4]})" if orig[4] else ""
+    return f" [{version} {orig[1]:08x}{mod} {orig[0]}]"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("probe", help="probe executable linked with -undefined dynamic_lookup")
@@ -172,15 +185,11 @@ def main():
     for s in syms:
         d = dm.get(s, s) if s.startswith("__Z") else s[1:]
         is_data = s.startswith(("__ZTV", "__ZTI", "__ZTS", "__ZGV")) or (s.startswith("__Z") and "(" not in d)
-        orig = idx["full"].get(key_of(d)) or idx["short"].get(name_key(d)) or []
-        orig = orig[0] if len(orig) == 1 else (orig[0] if orig and all(o[1] == orig[0][1] for o in orig) else None)
+        orig = lookup_orig(idx, d)
         # Itanium does not mangle namespace-scope variables, so an unmangled name may be data too.
         if orig and orig[3] == "object":
             is_data = True
-        where = ""
-        if orig:
-            mod = f" ({orig[4]})" if orig[4] else ""
-            where = f" [{a.version} {orig[1]:08x}{mod} {orig[0]}]"
+        where = where_of(orig, a.version)
         (datas if is_data else funcs).append((s, d, where, orig))
 
     asm = [
@@ -245,4 +254,5 @@ def main():
           file=sys.stderr)
 
 
-main()
+if __name__ == "__main__":
+    main()
