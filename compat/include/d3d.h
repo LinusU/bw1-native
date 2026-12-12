@@ -195,6 +195,22 @@ DECLARE_INTERFACE_(IDirect3DDevice7, IUnknown)
 	STDMETHOD(GetTexture)(THIS_ DWORD dwStage, LPDIRECTDRAWSURFACE7* lpTexture) PURE;
 	STDMETHOD(SetTexture)(THIS_ DWORD dwStage, LPDIRECTDRAWSURFACE7 lpTexture) PURE;
 	STDMETHOD(GetTextureStageState)(THIS_ DWORD dwStage, D3DTEXTURESTAGESTATETYPE d3dTexStageStateType, LPDWORD lpdwState) PURE;
+
+	/* Native convenience: the game reads states into `unsigned long`, 64-bit on LP64 hosts. */
+	HRESULT GetRenderState(D3DRENDERSTATETYPE type, unsigned long* value)
+	{
+		DWORD state = 0;
+		HRESULT result = GetRenderState(type, &state);
+		*value = state;
+		return result;
+	}
+	HRESULT GetTextureStageState(DWORD stage, D3DTEXTURESTAGESTATETYPE type, unsigned long* value)
+	{
+		DWORD state = 0;
+		HRESULT result = GetTextureStageState(stage, type, &state);
+		*value = state;
+		return result;
+	}
 	STDMETHOD(SetTextureStageState)(THIS_ DWORD dwStage, D3DTEXTURESTAGESTATETYPE d3dTexStageStateType, DWORD dwState) PURE;
 	STDMETHOD(ValidateDevice)(THIS_ LPDWORD lpdwPasses) PURE;
 	STDMETHOD(ApplyStateBlock)(THIS_ DWORD dwBlockHandle) PURE;
