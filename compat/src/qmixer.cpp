@@ -20,6 +20,9 @@
 
 #include "Qmixer.h"
 
+// Decodes an MPEG wave to interleaved 16-bit PCM and its format (qmixer_mpeg.cpp).
+bool QMixDecodeMpeg(const uint8_t* data, DWORD bytes, WAVEFORMATEX* format, std::vector<int16_t>* pcm);
+
 // Decoded PCM shared by every MIXWAVE that refers to it. Samples are interleaved 16-bit; 8-bit input
 // is widened on load.
 struct QMixWaveData
@@ -420,8 +423,18 @@ uint16_t ReadLE16(const uint8_t* p)
 	return (uint16_t)(p[0] | (p[1] << 8));
 }
 
-// Finds the fmt and data chunks of a RIFF/WAVE image. Chunks running past the end are truncated.
-bool ParseRiff(const uint8_t* bytes, size_t length, WAVEFORMATEX* format, const uint8_t** data, DWORD* dataBytes)
+// A RIFF wave's format, the bytes after it (ADPCM coefficients, MPEG), and its data chunk.
+struct SourceWave
+{
+	WAVEFORMATEX         format;
+	std::vector<uint8_t> extension; // cbSize bytes after the basic WAVEFORMATEX fields
+	const uint8_t*       data;
+	DWORD                bytes;
+	DWORD                factSamples; // 0 when there is no fact chunk
+};
+
+// Finds the fmt, fact and data chunks of a RIFF/WAVE image. Chunks running past the end are truncated.
+bool ParseRiff(const uint8_t* bytes, size_t length, SourceWave* src)
 {
 	if (bytes == NULL || length < 12 || memcmp(bytes, "RIFF", 4) != 0 || memcmp(bytes + 8, "WAVE", 4) != 0)
 	{
@@ -429,6 +442,7 @@ bool ParseRiff(const uint8_t* bytes, size_t length, WAVEFORMATEX* format, const 
 	}
 	bool haveFormat = false;
 	bool haveData = false;
+	src->factSamples = 0;
 	size_t pos = 12;
 	while (pos + 8 <= length)
 	{
@@ -441,19 +455,26 @@ bool ParseRiff(const uint8_t* bytes, size_t length, WAVEFORMATEX* format, const 
 		}
 		if (memcmp(bytes + pos, "fmt ", 4) == 0 && size >= 16)
 		{
-			memset(format, 0, sizeof(*format));
-			format->wFormatTag = ReadLE16(body);
-			format->nChannels = ReadLE16(body + 2);
-			format->nSamplesPerSec = ReadLE32(body + 4);
-			format->nAvgBytesPerSec = ReadLE32(body + 8);
-			format->nBlockAlign = ReadLE16(body + 12);
-			format->wBitsPerSample = ReadLE16(body + 14);
+			memset(&src->format, 0, sizeof(src->format));
+			src->format.wFormatTag = ReadLE16(body);
+			src->format.nChannels = ReadLE16(body + 2);
+			src->format.nSamplesPerSec = ReadLE32(body + 4);
+			src->format.nAvgBytesPerSec = ReadLE32(body + 8);
+			src->format.nBlockAlign = ReadLE16(body + 12);
+			src->format.wBitsPerSample = ReadLE16(body + 14);
+			src->format.cbSize = size >= 18 ? ReadLE16(body + 16) : 0;
+			size_t extension = size >= 18 ? std::min((size_t)src->format.cbSize, size - 18) : 0;
+			src->extension.assign(body + 18, body + 18 + extension);
 			haveFormat = true;
+		}
+		else if (memcmp(bytes + pos, "fact", 4) == 0 && size >= 4)
+		{
+			src->factSamples = ReadLE32(body);
 		}
 		else if (memcmp(bytes + pos, "data", 4) == 0)
 		{
-			*data = body;
-			*dataBytes = (DWORD)size;
+			src->data = body;
+			src->bytes = (DWORD)size;
 			haveData = true;
 		}
 		pos += 8 + size + (size & 1);
@@ -461,54 +482,172 @@ bool ParseRiff(const uint8_t* bytes, size_t length, WAVEFORMATEX* format, const 
 	return haveFormat && haveData;
 }
 
-// Builds a MIXWAVE from PCM bytes. Other formats are not decoded.
-MIXWAVE* MakeWave(const WAVEFORMATEX& format, const uint8_t* bytes, DWORD length)
+// Wraps decoded 16-bit interleaved samples in a MIXWAVE. A fact chunk trims the decoded length.
+MIXWAVE* NewWave(WORD channels, DWORD rate, std::vector<int16_t>& samples, DWORD factSamples)
 {
-	if (format.wFormatTag != WAVE_FORMAT_PCM)
-	{
-		BW1_UNIMPLEMENTED("QMixer wave data that is not PCM (MPEG or ADPCM banks)");
-	}
-	if (format.wBitsPerSample != 8 && format.wBitsPerSample != 16)
-	{
-		BW1_UNIMPLEMENTED("QMixer PCM wave with a bit depth other than 8 or 16");
-	}
-	if (format.nChannels != 1 && format.nChannels != 2)
-	{
-		BW1_UNIMPLEMENTED("QMixer PCM wave with more than two channels");
-	}
-	if (format.nSamplesPerSec == 0)
+	if (channels == 0 || rate == 0)
 	{
 		return NULL;
 	}
-
-	DWORD bytesPerSample = format.wBitsPerSample / 8;
-	DWORD frames = length / (bytesPerSample * format.nChannels);
-	QMixWaveData* data = new QMixWaveData();
-	data->frames = frames;
-	data->samples.resize((size_t)frames * format.nChannels);
-	for (size_t i = 0; i < data->samples.size(); ++i)
+	size_t frames = samples.size() / channels;
+	if (factSamples != 0 && factSamples < frames)
 	{
-		if (bytesPerSample == 1)
-		{
-			data->samples[i] = (int16_t)((bytes[i] - 128) << 8);
-		}
-		else
-		{
-			data->samples[i] = (int16_t)ReadLE16(bytes + 2 * i);
-		}
+		frames = factSamples;
 	}
+	QMixWaveData* data = new QMixWaveData();
+	data->frames = (DWORD)frames;
+	data->samples.assign(samples.begin(), samples.begin() + frames * channels);
 
 	MIXWAVE* wave = new MIXWAVE();
 	memset(wave, 0, sizeof(*wave));
 	wave->pcm.wf.wFormatTag = WAVE_FORMAT_PCM;
-	wave->pcm.wf.nChannels = format.nChannels;
-	wave->pcm.wf.nSamplesPerSec = format.nSamplesPerSec;
-	wave->pcm.wf.nBlockAlign = (WORD)(format.nChannels * bytesPerSample);
-	wave->pcm.wf.nAvgBytesPerSec = format.nSamplesPerSec * wave->pcm.wf.nBlockAlign;
-	wave->pcm.wf.wBitsPerSample = format.wBitsPerSample;
-	wave->pcm.wBitsPerSample = format.wBitsPerSample;
+	wave->pcm.wf.nChannels = channels;
+	wave->pcm.wf.nSamplesPerSec = rate;
+	wave->pcm.wf.nBlockAlign = (WORD)(channels * 2);
+	wave->pcm.wf.nAvgBytesPerSec = rate * wave->pcm.wf.nBlockAlign;
+	wave->pcm.wf.wBitsPerSample = 16;
+	wave->pcm.wBitsPerSample = 16;
 	wave->data = data;
 	return wave;
+}
+
+// Microsoft ADPCM (WAVE_FORMAT_ADPCM) to 16-bit PCM. Each block starts with a predictor index, a
+// step delta, and two history samples per channel; the rest of the block is 4-bit residuals.
+bool DecodeAdpcm(const SourceWave& src, std::vector<int16_t>& out, WORD* channels)
+{
+	static const int kAdaptation[16] = {230, 230, 230, 230, 307, 409, 512, 614, 768, 614, 512, 409, 307, 230, 230, 230};
+	static const int kDefaultCoef[7][2] = {{256, 0}, {512, -256}, {0, 0}, {192, 64}, {240, 0}, {460, -208}, {392, -232}};
+
+	int ch = src.format.nChannels;
+	int blockAlign = src.format.nBlockAlign;
+	if (ch < 1 || ch > 2 || blockAlign < 7 * ch || src.extension.size() < 4)
+	{
+		return false;
+	}
+	const uint8_t* ext = src.extension.data();
+	int samplesPerBlock = ReadLE16(ext);
+	int numCoef = ReadLE16(ext + 2);
+	if (samplesPerBlock < 2)
+	{
+		return false;
+	}
+	int coef[7][2];
+	memcpy(coef, kDefaultCoef, sizeof(coef));
+	for (int i = 0; i < numCoef && i < 7 && src.extension.size() >= (size_t)(8 + 4 * i); ++i)
+	{
+		coef[i][0] = (int16_t)ReadLE16(ext + 4 + 4 * i);
+		coef[i][1] = (int16_t)ReadLE16(ext + 6 + 4 * i);
+	}
+
+	*channels = (WORD)ch;
+	size_t blocks = ((size_t)src.bytes + blockAlign - 1) / blockAlign;
+	std::vector<int> frame(samplesPerBlock * ch);
+	for (size_t b = 0; b < blocks; ++b)
+	{
+		const uint8_t* blk = src.data + b * blockAlign;
+		size_t n = std::min((size_t)blockAlign, (size_t)src.bytes - b * blockAlign);
+		if (n < (size_t)7 * ch)
+		{
+			break;
+		}
+		int predictor[2], delta[2], s1[2], s2[2];
+		for (int c = 0; c < ch; ++c)
+		{
+			predictor[c] = std::min((int)blk[c], 6);
+			delta[c] = (int16_t)ReadLE16(blk + ch + 2 * c);
+			s1[c] = (int16_t)ReadLE16(blk + 3 * ch + 2 * c);
+			s2[c] = (int16_t)ReadLE16(blk + 5 * ch + 2 * c);
+			frame[c] = s2[c]; // the two header samples come out first, older one first
+			frame[ch + c] = s1[c];
+		}
+
+		// Residuals alternate between channels, high nibble first.
+		size_t total = (size_t)(samplesPerBlock - 2) * ch;
+		size_t decodedFrames = 2;
+		for (size_t k = 0; k < total; ++k)
+		{
+			size_t index = 7 * ch + k / 2;
+			if (index >= n)
+			{
+				break;
+			}
+			int raw = (k % 2 == 0) ? (blk[index] >> 4) : (blk[index] & 0xF);
+			int c = (int)(k % ch);
+			int residual = raw >= 8 ? raw - 16 : raw;
+			int predicted = (s1[c] * coef[predictor[c]][0] + s2[c] * coef[predictor[c]][1]) >> 8;
+			int value = std::max(-32768, std::min(32767, predicted + residual * delta[c]));
+			s2[c] = s1[c];
+			s1[c] = value;
+			delta[c] = std::max(16, std::min(32767, (kAdaptation[raw] * delta[c]) >> 8));
+			frame[(2 + k / ch) * ch + c] = value;
+			if (c == ch - 1)
+			{
+				decodedFrames = 3 + k / ch;
+			}
+		}
+		for (size_t i = 0; i < decodedFrames * ch; ++i)
+		{
+			out.push_back((int16_t)frame[i]);
+		}
+	}
+	return true;
+}
+
+// Builds a MIXWAVE from a parsed wave. Formats the game uses are decoded here; anything else is loud.
+MIXWAVE* MakeWave(const SourceWave& src)
+{
+	std::vector<int16_t> samples;
+	switch (src.format.wFormatTag)
+	{
+	case WAVE_FORMAT_PCM:
+	{
+		if (src.format.wBitsPerSample != 8 && src.format.wBitsPerSample != 16)
+		{
+			BW1_UNIMPLEMENTED("QMixer PCM wave with a bit depth other than 8 or 16");
+		}
+		if (src.format.nChannels != 1 && src.format.nChannels != 2)
+		{
+			BW1_UNIMPLEMENTED("QMixer PCM wave with more than two channels");
+		}
+		DWORD bytesPerSample = src.format.wBitsPerSample / 8;
+		DWORD count = src.bytes / bytesPerSample;
+		samples.resize(count);
+		for (DWORD i = 0; i < count; ++i)
+		{
+			if (bytesPerSample == 1)
+			{
+				samples[i] = (int16_t)((src.data[i] - 128) << 8);
+			}
+			else
+			{
+				samples[i] = (int16_t)ReadLE16(src.data + 2 * i);
+			}
+		}
+		return NewWave(src.format.nChannels, src.format.nSamplesPerSec, samples, 0);
+	}
+	case WAVE_FORMAT_ADPCM:
+	{
+		WORD channels = 0;
+		if (!DecodeAdpcm(src, samples, &channels))
+		{
+			return NULL;
+		}
+		return NewWave(channels, src.format.nSamplesPerSec, samples, src.factSamples);
+	}
+	case WAVE_FORMAT_MPEG:
+	case WAVE_FORMAT_MPEGLAYER3:
+	{
+		WAVEFORMATEX decoded;
+		memset(&decoded, 0, sizeof(decoded));
+		if (!QMixDecodeMpeg(src.data, src.bytes, &decoded, &samples))
+		{
+			return NULL;
+		}
+		return NewWave(decoded.nChannels, decoded.nSamplesPerSec, samples, src.factSamples);
+	}
+	default:
+		BW1_UNIMPLEMENTED("QMixer wave format other than PCM, MS-ADPCM and MPEG");
+	}
 }
 
 bool ReadWholeFile(const char* name, std::vector<uint8_t>& bytes)
@@ -1153,16 +1292,14 @@ MIXWAVE* QSWaveMixOpenWaveEx(HQMIXER mixer, QMIXWAVEPARAMS* params, DWORD flags)
 		return NULL;
 	}
 
-	WAVEFORMATEX format;
-	const uint8_t* data = NULL;
-	DWORD bytes = 0;
+	SourceWave src;
 	std::vector<uint8_t> file;
 	switch (flags)
 	{
 	case QMIX_FILE:
 	case QMIX_FILESTREAM: // the whole file is read: playback is the same, only memory use differs
 		if (params->FileName == NULL || !ReadWholeFile(params->FileName, file) ||
-		    !ParseRiff(file.data(), file.size(), &format, &data, &bytes))
+		    !ParseRiff(file.data(), file.size(), &src))
 		{
 			Fail(MMSYSERR_INVALPARAM);
 			return NULL;
@@ -1176,8 +1313,7 @@ MIXWAVE* QSWaveMixOpenWaveEx(HQMIXER mixer, QMIXWAVEPARAMS* params, DWORD flags)
 		{
 			BW1_UNIMPLEMENTED("QMIX_MEMORY from an mmio file handle rather than FOURCC_MEM");
 		}
-		if (!ParseRiff(reinterpret_cast<const uint8_t*>(info->pchBuffer), (size_t)info->cchBuffer, &format,
-		               &data, &bytes))
+		if (!ParseRiff(reinterpret_cast<const uint8_t*>(info->pchBuffer), (size_t)info->cchBuffer, &src))
 		{
 			Fail(MMSYSERR_INVALPARAM);
 			return NULL;
@@ -1185,20 +1321,25 @@ MIXWAVE* QSWaveMixOpenWaveEx(HQMIXER mixer, QMIXWAVEPARAMS* params, DWORD flags)
 		break;
 	}
 	case QMIX_RESIDENT:
+	{
 		if (params->Resident.Format == NULL || params->Resident.Data == NULL)
 		{
 			Fail(MMSYSERR_INVALPARAM);
 			return NULL;
 		}
-		format = *params->Resident.Format;
-		data = reinterpret_cast<const uint8_t*>(params->Resident.Data);
-		bytes = params->Resident.Bytes;
+		src.format = *params->Resident.Format;
+		const uint8_t* after = reinterpret_cast<const uint8_t*>(params->Resident.Format + 1);
+		src.extension.assign(after, after + src.format.cbSize);
+		src.data = reinterpret_cast<const uint8_t*>(params->Resident.Data);
+		src.bytes = params->Resident.Bytes;
+		src.factSamples = 0;
 		break;
+	}
 	default:
 		BW1_UNIMPLEMENTED("QSWaveMixOpenWaveEx mode other than FILE, FILESTREAM, MEMORY or RESIDENT");
 	}
 
-	MIXWAVE* wave = MakeWave(format, data, bytes);
+	MIXWAVE* wave = MakeWave(src);
 	if (wave == NULL)
 	{
 		Fail(MMSYSERR_INVALPARAM);
