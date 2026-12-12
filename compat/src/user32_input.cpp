@@ -571,21 +571,12 @@ void Load()
 	}
 }
 
-// Game-space point to the window coordinates SDL reports mouse events in.
+// Game-space point to the window coordinates SDL reports mouse events in, so a script keeps working at any
+// window size. Aims at the middle of the game pixel, which survives the round trip through
+// ClientFromWindow.
 void ToWindow(Window* window, float gx, float gy, float* wx, float* wy)
 {
-	gpu::PresentInfo p = gpu::LastPresent();
-	if (p.w <= 0 || p.h <= 0 || p.src_w <= 0 || p.src_h <= 0)
-	{
-		*wx = gx;
-		*wy = gy;
-		return;
-	}
-	float density = SDL_GetWindowPixelDensity(window->sdl);
-	if (density <= 0)
-		density = 1;
-	*wx = (p.x + gx * p.w / p.src_w) / density;
-	*wy = (p.y + gy * p.h / p.src_h) / density;
+	WindowFromClient(window, gx + 0.5f, gy + 0.5f, wx, wy);
 }
 
 void Execute(const Step& step, Window* window)
