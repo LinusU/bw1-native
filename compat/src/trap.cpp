@@ -63,7 +63,7 @@ extern "C" [[noreturn]] void bw1_trap_missing_function(const char* description)
 	Die("MISSING FUNCTION", description);
 }
 
-extern "C" [[noreturn]] void bw1_unimplemented(const char* function, const char* file, int line, const char* what)
+extern "C" void bw1_unimplemented(const char* function, const char* file, int line, const char* what)
 {
 	char buffer[1024];
 	snprintf(buffer, sizeof(buffer), "%s (%s:%d): %s", function, file, line, what ? what : "");
