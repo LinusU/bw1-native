@@ -1,6 +1,7 @@
 // Internal interfaces shared between the compat subsystems. Not visible to decomp code.
 #pragma once
 
+#include <cstddef>
 #include <string>
 
 struct SDL_Window;
@@ -13,6 +14,23 @@ namespace bw1
 // matched case-insensitively against its directory. Returns the translated path even when the file
 // does not exist (for creating files).
 std::string TranslatePath(const char* path);
+
+// Plugin DLLs that the game would LoadLibrary but that are replaced by native code (the originals
+// are x86 binaries). LoadLibraryA on a file name (any directory, with or without ".dll", case
+// insensitive) listed in kBuiltinModules returns a fake HMODULE, and GetProcAddress on it looks the
+// name up in the module's export table. To replace another plugin, add a module to the table in
+// kernel32_misc.cpp.
+struct BuiltinExport
+{
+	const char* name;
+	void* address;
+};
+struct BuiltinModule
+{
+	const char* name; // file name without directory or extension, e.g. "ScriptLibraryR"
+	const BuiltinExport* exports;
+	size_t export_count;
+};
 
 // --- user32 (compat/src/user32_*.cpp) -------------------------------------------------------------
 // The SDL window backing the game's main HWND, or nullptr before CreateWindowExA ran.

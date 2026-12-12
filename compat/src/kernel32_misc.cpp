@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -16,6 +17,8 @@
 #include <vector>
 
 #include "kernel_object.h"
+#include "platform.h"
+#include "script_library/script_library.h"
 
 static_assert(sizeof(wchar_t) == 2, "kernel32 code pages assume UTF-16 wchar_t (-fshort-wchar)");
 
@@ -399,20 +402,70 @@ extern "C" DWORD WINAPI GetModuleFileNameA(HMODULE hModule, LPSTR lpFilename, DW
 	return static_cast<DWORD>(path.size());
 }
 
+namespace
+{
+// Replaced plugin DLLs. A builtin module's HMODULE is the address of its BuiltinModule.
+const bw1::BuiltinModule* const kBuiltinModules[] = {
+    &bw1::script_library::Module,
+};
+
+const bw1::BuiltinModule* FindBuiltinModule(const char* file_name)
+{
+	if (file_name == nullptr)
+	{
+		return nullptr;
+	}
+	const char* base = file_name;
+	for (const char* c = file_name; *c != '\0'; c++)
+	{
+		if (*c == '\\' || *c == '/')
+		{
+			base = c + 1;
+		}
+	}
+	size_t length = strlen(base);
+	if (length >= 4 && strcasecmp(base + length - 4, ".dll") == 0)
+	{
+		length -= 4;
+	}
+	for (const bw1::BuiltinModule* module : kBuiltinModules)
+	{
+		if (strlen(module->name) == length && strncasecmp(module->name, base, length) == 0)
+		{
+			return module;
+		}
+	}
+	return nullptr;
+}
+
+bool IsBuiltinModule(HMODULE handle)
+{
+	for (const bw1::BuiltinModule* module : kBuiltinModules)
+	{
+		if (handle == reinterpret_cast<HMODULE>(const_cast<bw1::BuiltinModule*>(module)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
+
 extern "C" HMODULE WINAPI LoadLibraryA(LPCSTR lpLibFileName)
 {
-	(void)lpLibFileName;
+	if (const bw1::BuiltinModule* module = FindBuiltinModule(lpLibFileName))
+	{
+		return reinterpret_cast<HMODULE>(const_cast<bw1::BuiltinModule*>(module));
+	}
 	SetLastError(ERROR_MOD_NOT_FOUND);
 	return nullptr;
 }
 
 extern "C" HMODULE WINAPI LoadLibraryExA(LPCSTR lpLibFileName, HANDLE hFile, DWORD dwFlags)
 {
-	(void)lpLibFileName;
 	(void)hFile;
 	(void)dwFlags;
-	SetLastError(ERROR_MOD_NOT_FOUND);
-	return nullptr;
+	return LoadLibraryA(lpLibFileName);
 }
 
 extern "C" BOOL WINAPI FreeLibrary(HMODULE hLibModule)
@@ -423,8 +476,17 @@ extern "C" BOOL WINAPI FreeLibrary(HMODULE hLibModule)
 
 extern "C" FARPROC WINAPI GetProcAddress(HMODULE hModule, LPCSTR lpProcName)
 {
-	(void)hModule;
-	(void)lpProcName;
+	if (IsBuiltinModule(hModule) && lpProcName != nullptr && reinterpret_cast<uintptr_t>(lpProcName) > 0xffff)
+	{
+		const bw1::BuiltinModule* module = reinterpret_cast<const bw1::BuiltinModule*>(hModule);
+		for (size_t i = 0; i < module->export_count; i++)
+		{
+			if (strcmp(module->exports[i].name, lpProcName) == 0)
+			{
+				return reinterpret_cast<FARPROC>(module->exports[i].address);
+			}
+		}
+	}
 	SetLastError(ERROR_PROC_NOT_FOUND);
 	return nullptr;
 }
