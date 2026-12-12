@@ -72,7 +72,7 @@ def key_of(demangled):
 
 def name_key(demangled):
     s = re.sub(r"\(.*", "", demangled)
-    s = s.split(" ")[-1]
+    s = s.split(" ")[-1].lstrip("*&")
     return "::".join(s.split("::")[-2:])
 
 
