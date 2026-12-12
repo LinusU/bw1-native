@@ -631,6 +631,9 @@ void SavePresented(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src
 	// RGBX: the back buffer's alpha is not meaningful and must not make the PNG transparent.
 	SDL_Surface* out = src_w > 0 && src_h > 0 ? SDL_CreateSurface(src_w, src_h, SDL_PIXELFORMAT_RGBX32) : nullptr;
 	SDL_Rect crop = {src_x, src_y, src_w, src_h};
+	// Copy RGB as is: the back buffer's alpha channel (left over from blending) must not fade the PNG.
+	if (full)
+		SDL_SetSurfaceBlendMode(full, SDL_BLENDMODE_NONE);
 	bool ok = full && out && SDL_BlitSurface(full, &crop, out, nullptr) && SDL_SavePNG(out, path.c_str());
 	Log("screenshot %s: %s", path.c_str(), ok ? "saved" : SDL_GetError());
 	SDL_DestroySurface(out);
