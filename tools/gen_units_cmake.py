@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Turn dump_units.py JSON into a CMake fragment listing sources per library.
 
-Units listed in native/skip-units.txt are left out (with the reason in that file).
+Units matching a pattern (unit name or source path, fnmatch syntax) in native/skip-units.txt are left out (with the reason in that file).
 """
-import json, sys
+import fnmatch, json, sys
 from pathlib import Path
 
 units_json, skip_file, out = sys.argv[1:4]
@@ -24,7 +24,7 @@ def cm(s):
 libs = {}
 lines = []
 for u in units:
-    if u["name"] in skip or u["source"] in skip:
+    if any(fnmatch.fnmatchcase(u["name"], p) or fnmatch.fnmatchcase(u["source"], p) for p in skip):
         continue
     libs.setdefault(u["lib"], []).append(u)
 for lib, us in libs.items():
@@ -33,7 +33,12 @@ for lib, us in libs.items():
     lines.append(")")
     for u in us:
         defs = [d for d in u["defines"] if not d.startswith(DROP)]
+        src = f"${{BW1_DECOMP_DIR}}/{cm(u['source'])[1:-1]}"
         if defs:
-            lines.append(f"set_source_files_properties(${{BW1_DECOMP_DIR}}/{cm(u['source'])[1:-1]} PROPERTIES COMPILE_DEFINITIONS {cm(';'.join(defs))})")
+            lines.append(f"set_source_files_properties({src} PROPERTIES COMPILE_DEFINITIONS {cm(';'.join(defs))})")
+        if u.get("includes"):
+            lines.append(f"set_source_files_properties({src} PROPERTIES INCLUDE_DIRECTORIES {cm(';'.join(u['includes']))})")
+        if u.get("forced_include"):
+            lines.append(f"set_source_files_properties({src} PROPERTIES COMPILE_OPTIONS {cm('-include;' + u['forced_include'])})")
 lines.append("set(BW1_UNIT_LIBS " + " ".join(libs) + ")")
 Path(out).write_text("\n".join(lines) + "\n")
