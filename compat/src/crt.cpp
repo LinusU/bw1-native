@@ -2,12 +2,13 @@
  * threads). Declared in compat/include/bw1_crt.h, io.h, direct.h, process.h and malloc.h.
  * Wide-character functions are in crt_wchar.cpp. */
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <malloc/malloc.h>
-#include <pthread.h>
+#include <string>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,7 +20,9 @@
 #include "bw1_crt.h"
 #include "direct.h"
 #include "io.h"
+#include "kernel_object.h"
 #include "malloc.h"
+#include "platform.h"
 #include "process.h"
 
 namespace
@@ -387,7 +390,7 @@ extern "C" int _putenv(const char* envstring)
 
 extern "C" int _access(const char* path, int mode)
 {
-	return access(path, mode);
+	return access(bw1::TranslatePath(path).c_str(), mode);
 }
 
 extern "C" int _finite(double x)
@@ -453,7 +456,7 @@ extern "C" int _open(const char* path, int oflag, ...)
 		mode = static_cast<mode_t>(va_arg(args, int));
 		va_end(args);
 	}
-	return open(path, flags, mode);
+	return open(bw1::TranslatePath(path).c_str(), flags, mode);
 }
 
 extern "C" int _close(int fd)
@@ -488,12 +491,12 @@ extern "C" int32_t _filelength(int fd)
 
 extern "C" int _chmod(const char* path, int mode)
 {
-	return chmod(path, static_cast<mode_t>(mode));
+	return chmod(bw1::TranslatePath(path).c_str(), static_cast<mode_t>(mode));
 }
 
 extern "C" int _unlink(const char* path)
 {
-	return unlink(path);
+	return unlink(bw1::TranslatePath(path).c_str());
 }
 
 extern "C" int _isatty(int fd)
@@ -536,17 +539,87 @@ extern "C" FILE* _fdopen(int fd, const char* mode)
 
 extern "C" int _mkdir(const char* dirname)
 {
-	return mkdir(dirname, 0777);
+	return mkdir(bw1::TranslatePath(dirname).c_str(), 0777);
 }
 
 extern "C" int _rmdir(const char* dirname)
 {
-	return rmdir(dirname);
+	return rmdir(bw1::TranslatePath(dirname).c_str());
 }
 
 extern "C" int _chdir(const char* dirname)
 {
-	return chdir(dirname);
+	return chdir(bw1::TranslatePath(dirname).c_str());
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * <stdio.h> path functions. The game passes Win32 paths to these directly, so they are defined
+ * here, in the executable, and every reference in the executable binds to them. Each translates
+ * the path first and then does what the libc function does.
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" FILE* fopen(const char* path, const char* mode)
+{
+	const bool update = strchr(mode, '+') != nullptr;
+	int flags;
+	char kind = mode[0];
+	if (kind == 'r')
+	{
+		flags = update ? O_RDWR : O_RDONLY;
+	}
+	else if (kind == 'w')
+	{
+		flags = (update ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;
+	}
+	else if (kind == 'a')
+	{
+		flags = (update ? O_RDWR : O_WRONLY) | O_CREAT | O_APPEND;
+	}
+	else
+	{
+		errno = EINVAL;
+		return nullptr;
+	}
+	int fd = open(bw1::TranslatePath(path).c_str(), flags, 0666);
+	if (fd < 0)
+	{
+		return nullptr;
+	}
+	// Only the base mode and '+' reach fdopen; the text/binary distinction does not exist here.
+	std::string normalized(1, kind);
+	if (update)
+	{
+		normalized += '+';
+	}
+	FILE* file = fdopen(fd, normalized.c_str());
+	if (file == nullptr)
+	{
+		close(fd);
+	}
+	return file;
+}
+
+// Like C remove(): unlinks a file, or removes an empty directory.
+extern "C" int remove(const char* path)
+{
+	std::string host = bw1::TranslatePath(path);
+	if (unlink(host.c_str()) == 0)
+	{
+		return 0;
+	}
+	if (errno == EISDIR || errno == EPERM)
+	{
+		return rmdir(host.c_str());
+	}
+	return -1;
+}
+
+extern "C" int rename(const char* from, const char* to)
+{
+	// The system rename, found behind this definition so that the call does not come back here.
+	typedef int (*RenameFunction)(const char*, const char*);
+	static RenameFunction systemRename = reinterpret_cast<RenameFunction>(dlsym(RTLD_NEXT, "rename"));
+	return systemRename(bw1::TranslatePath(from).c_str(), bw1::TranslatePath(to).c_str());
 }
 
 extern "C" char* _getcwd(char* buffer, int maxlen)
@@ -585,91 +658,49 @@ extern "C" int _getpid(void)
 	return static_cast<int>(getpid());
 }
 
-namespace
-{
-
-struct ThreadStart
-{
-	void (*start)(void*);
-	unsigned int (*startEx)(void*);
-	void* arg;
-};
-
-void* thread_trampoline(void* param)
-{
-	ThreadStart* ts = static_cast<ThreadStart*>(param);
-	ThreadStart copy = *ts;
-	free(ts);
-	if (copy.start != nullptr)
-	{
-		copy.start(copy.arg);
-		return nullptr;
-	}
-	return reinterpret_cast<void*>(static_cast<uintptr_t>(copy.startEx(copy.arg)));
-}
-
-uintptr_t spawn(ThreadStart* ts, unsigned int stack_size)
-{
-	pthread_attr_t attr;
-	pthread_attr_init(&attr);
-	if (stack_size != 0)
-	{
-		pthread_attr_setstacksize(&attr, stack_size);
-	}
-	pthread_t thread;
-	int rc = pthread_create(&thread, &attr, thread_trampoline, ts);
-	pthread_attr_destroy(&attr);
-	if (rc != 0)
-	{
-		free(ts);
-		errno = rc;
-		return static_cast<uintptr_t>(-1);
-	}
-	pthread_detach(thread);
-	return reinterpret_cast<uintptr_t>(thread);
-}
-
-} // namespace
+/* ---------------------------------------------------------------------------------------------
+ * <process.h> threads. The handle is a waitable kernel object (compat/src/kernel_object.h): it is
+ * signalled when the thread function returns or calls _endthread(ex).
+ * ------------------------------------------------------------------------------------------- */
 
 extern "C" uintptr_t _beginthread(void (*start_address)(void*), unsigned int stack_size, void* arglist)
 {
-	ThreadStart* ts = static_cast<ThreadStart*>(malloc(sizeof(ThreadStart)));
-	if (ts == nullptr)
-	{
-		return static_cast<uintptr_t>(-1);
-	}
-	ts->start = start_address;
-	ts->startEx = nullptr;
-	ts->arg = arglist;
-	return spawn(ts, stack_size);
+	HANDLE thread = bw1::StartThread(
+	    [start_address, arglist]() -> DWORD
+	    {
+		    start_address(arglist);
+		    return 0;
+	    },
+	    stack_size);
+	return thread != nullptr ? reinterpret_cast<uintptr_t>(thread) : static_cast<uintptr_t>(-1);
 }
 
 extern "C" void _endthread(void)
 {
-	pthread_exit(nullptr);
+	bw1::ExitCurrentThread(0);
 }
 
 extern "C" uintptr_t _beginthreadex(void* security, unsigned int stack_size, unsigned int (*start_address)(void*), void* arglist, unsigned int initflag, unsigned int* thrdaddr)
 {
 	(void)security;
-	(void)initflag;
-	ThreadStart* ts = static_cast<ThreadStart*>(malloc(sizeof(ThreadStart)));
-	if (ts == nullptr)
+	if (initflag & CREATE_SUSPENDED)
 	{
-		return static_cast<uintptr_t>(-1);
+		BW1_UNIMPLEMENTED("_beginthreadex with CREATE_SUSPENDED");
 	}
-	ts->start = nullptr;
-	ts->startEx = start_address;
-	ts->arg = arglist;
-	uintptr_t handle = spawn(ts, stack_size);
+	HANDLE thread = bw1::StartThread(
+	    [start_address, arglist]() -> DWORD { return start_address(arglist); }, stack_size);
+	if (thread == nullptr)
+	{
+		return 0;
+	}
 	if (thrdaddr != nullptr)
 	{
-		*thrdaddr = static_cast<unsigned int>(handle);
+		*thrdaddr = static_cast<bw1::ThreadObject*>(static_cast<bw1::KernelObject*>(thread))->id;
 	}
-	return handle;
+	return reinterpret_cast<uintptr_t>(thread);
 }
 
 extern "C" void _endthreadex(unsigned int retval)
 {
-	pthread_exit(reinterpret_cast<void*>(static_cast<uintptr_t>(retval)));
+	bw1::ExitCurrentThread(retval);
 }
