@@ -26,6 +26,34 @@ inline void* operator new[](size_t size, const char* file_name, uint32_t line)
 }
 inline void operator delete(void* p, const char*, uint32_t) noexcept { ::operator delete(p); }
 inline void operator delete[](void* p, const char*, uint32_t) noexcept { ::operator delete[](p); }
+
+/* The decomp's MSVC shim (include/uchar.h) makes char16_t a typedef of wchar_t, and the sources mix
+ * the two freely. Natively char16_t is a distinct type, so it is mapped onto wchar_t (16-bit under
+ * -fshort-wchar). The standard library is included first so its own char16_t uses are untouched. */
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <cwchar>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <list>
+#include <map>
+#include <memory>
+#include <new>
+#include <set>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+#define char16_t wchar_t
+
+/* MSVC 6 accepts `DECLARE_LH_LIST_HEAD(EarthQuake);` with nothing defining it, as an implicit-int
+ * function declaration that nothing uses. */
+#define DECLARE_LH_LIST_HEAD(type)
 #endif
 
 #endif /* BW1_NATIVE_PRELUDE_H */
