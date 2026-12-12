@@ -1,0 +1,704 @@
+#include <metal_stdlib>
+#include <simd/simd.h>
+
+using namespace metal;
+
+struct FFLight
+{
+    uint4 kind;
+    float4 diffuse;
+    float4 specular;
+    float4 ambient;
+    float4 position;
+    float4 direction;
+    float4 params;
+    float4 params2;
+};
+
+struct FFStage
+{
+    uint4 ops;
+    uint4 ops2;
+    uint4 tt;
+    float4x4 texmat;
+};
+
+struct FFUniforms
+{
+    float4x4 world;
+    float4x4 view;
+    float4x4 proj;
+    float4x4 normal_mat;
+    float4 rt;
+    uint4 flags;
+    float4 alpha_fog;
+    float4 fog_color;
+    float4 ambient;
+    float4 tfactor;
+    float4 mat_diffuse;
+    float4 mat_ambient;
+    float4 mat_specular;
+    float4 mat_emissive;
+    float4 mat_power;
+    uint4 color_src;
+    FFLight lights[8];
+    FFStage stages[2];
+};
+
+struct type_FFVertexUniforms
+{
+    FFUniforms ff_vs_u;
+};
+
+struct type_FFFragmentUniforms
+{
+    FFUniforms ff_fs_u;
+};
+
+constant float _82 = {};
+
+struct ps_main_out
+{
+    float4 out_var_SV_Target0 [[color(0)]];
+};
+
+struct ps_main_in
+{
+    float4 in_var_TEXCOORD0 [[user(locn0)]];
+    float4 in_var_TEXCOORD1 [[user(locn1)]];
+    float3 in_var_TEXCOORD2 [[user(locn2)]];
+    float3 in_var_TEXCOORD3 [[user(locn3)]];
+    float2 in_var_TEXCOORD4 [[user(locn4)]];
+};
+
+fragment ps_main_out ps_main(ps_main_in in [[stage_in]], constant type_FFFragmentUniforms& FFFragmentUniforms [[buffer(0)]], texture2d<float> tex0 [[texture(0)]], texture2d<float> tex1 [[texture(1)]], sampler samp0 [[sampler(0)]], sampler samp1 [[sampler(1)]])
+{
+    ps_main_out out = {};
+    float4 _536;
+    do
+    {
+        if ((FFFragmentUniforms.ff_fs_u.flags.x & 4096u) != 0u)
+        {
+            _536 = in.in_var_TEXCOORD0;
+            break;
+        }
+        float4 _112 = tex0.sample(samp0, (in.in_var_TEXCOORD2.xy / float2(in.in_var_TEXCOORD2.z)));
+        float4 _121 = tex1.sample(samp1, (in.in_var_TEXCOORD3.xy / float2(in.in_var_TEXCOORD3.z)));
+        float4 _123;
+        bool _128;
+        _123 = in.in_var_TEXCOORD0;
+        _128 = false;
+        float4 _124;
+        bool _129;
+        for (uint _126 = 0u; _126 < 2u; _123 = _124, _126++, _128 = _129)
+        {
+            bool _148;
+            if (FFFragmentUniforms.ff_fs_u.stages[_126].ops.x > 1u)
+            {
+                bool _147;
+                if (FFFragmentUniforms.ff_fs_u.stages[_126].ops2.w == 0u)
+                {
+                    _147 = FFFragmentUniforms.ff_fs_u.stages[_126].ops.y == 2u;
+                }
+                else
+                {
+                    _147 = false;
+                }
+                _148 = _147;
+            }
+            else
+            {
+                _148 = true;
+            }
+            if (_148)
+            {
+                break;
+            }
+            float4 _169;
+            if (FFFragmentUniforms.ff_fs_u.stages[_126].ops2.w != 0u)
+            {
+                float4 _160 = select(_121, _112, bool4(_126 == 0u));
+                bool _167;
+                if ((FFFragmentUniforms.ff_fs_u.flags.x & 256u) != 0u)
+                {
+                    _167 = _160.w == 0.0;
+                }
+                else
+                {
+                    _167 = false;
+                }
+                _169 = _160;
+                _129 = _167 ? true : _128;
+            }
+            else
+            {
+                _169 = float4(1.0, 1.0, 1.0, in.in_var_TEXCOORD0.w);
+                _129 = _128;
+            }
+            float4 _180;
+            switch (FFFragmentUniforms.ff_fs_u.stages[_126].ops.y & 15u)
+            {
+                case 0u:
+                {
+                    _180 = in.in_var_TEXCOORD0;
+                    break;
+                }
+                case 1u:
+                {
+                    _180 = _123;
+                    break;
+                }
+                case 2u:
+                {
+                    _180 = _169;
+                    break;
+                }
+                case 3u:
+                {
+                    _180 = FFFragmentUniforms.ff_fs_u.tfactor;
+                    break;
+                }
+                case 4u:
+                {
+                    _180 = in.in_var_TEXCOORD1;
+                    break;
+                }
+                case 5u:
+                {
+                    _180 = float4(0.0);
+                    break;
+                }
+                default:
+                {
+                    _180 = _123;
+                    break;
+                }
+            }
+            float4 _186;
+            if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops.y & 16u) != 0u)
+            {
+                _186 = float4(1.0) - _180;
+            }
+            else
+            {
+                _186 = _180;
+            }
+            float4 _193;
+            if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops.y & 32u) != 0u)
+            {
+                _193 = float4(_186.w);
+            }
+            else
+            {
+                _193 = _186;
+            }
+            float4 _204;
+            switch (FFFragmentUniforms.ff_fs_u.stages[_126].ops.z & 15u)
+            {
+                case 0u:
+                {
+                    _204 = in.in_var_TEXCOORD0;
+                    break;
+                }
+                case 1u:
+                {
+                    _204 = _123;
+                    break;
+                }
+                case 2u:
+                {
+                    _204 = _169;
+                    break;
+                }
+                case 3u:
+                {
+                    _204 = FFFragmentUniforms.ff_fs_u.tfactor;
+                    break;
+                }
+                case 4u:
+                {
+                    _204 = in.in_var_TEXCOORD1;
+                    break;
+                }
+                case 5u:
+                {
+                    _204 = float4(0.0);
+                    break;
+                }
+                default:
+                {
+                    _204 = _123;
+                    break;
+                }
+            }
+            float4 _210;
+            if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops.z & 16u) != 0u)
+            {
+                _210 = float4(1.0) - _204;
+            }
+            else
+            {
+                _210 = _204;
+            }
+            float4 _217;
+            if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops.z & 32u) != 0u)
+            {
+                _217 = float4(_210.w);
+            }
+            else
+            {
+                _217 = _210;
+            }
+            float4 _312;
+            switch (FFFragmentUniforms.ff_fs_u.stages[_126].ops.x)
+            {
+                case 2u:
+                {
+                    _312 = _193;
+                    break;
+                }
+                case 3u:
+                {
+                    _312 = _217;
+                    break;
+                }
+                case 4u:
+                {
+                    _312 = _193 * _217;
+                    break;
+                }
+                case 5u:
+                {
+                    _312 = (_193 * _217) * 2.0;
+                    break;
+                }
+                case 6u:
+                {
+                    _312 = (_193 * _217) * 4.0;
+                    break;
+                }
+                case 7u:
+                {
+                    _312 = _193 + _217;
+                    break;
+                }
+                case 8u:
+                {
+                    _312 = (_193 + _217) - float4(0.5);
+                    break;
+                }
+                case 9u:
+                {
+                    _312 = ((_193 + _217) - float4(0.5)) * 2.0;
+                    break;
+                }
+                case 10u:
+                {
+                    _312 = _193 - _217;
+                    break;
+                }
+                case 11u:
+                {
+                    _312 = (_193 + _217) - (_193 * _217);
+                    break;
+                }
+                case 12u:
+                {
+                    _312 = mix(_217, _193, float4(in.in_var_TEXCOORD0.w));
+                    break;
+                }
+                case 13u:
+                {
+                    _312 = mix(_217, _193, float4(_169.w));
+                    break;
+                }
+                case 14u:
+                {
+                    _312 = mix(_217, _193, float4(FFFragmentUniforms.ff_fs_u.tfactor.w));
+                    break;
+                }
+                case 15u:
+                {
+                    _312 = _193 + (_217 * (1.0 - _169.w));
+                    break;
+                }
+                case 16u:
+                {
+                    _312 = mix(_217, _193, float4(_123.w));
+                    break;
+                }
+                case 18u:
+                {
+                    _312 = float4(_193.xyz + (_217.xyz * _193.w), _82);
+                    break;
+                }
+                case 19u:
+                {
+                    _312 = float4(_193.xyz * _217.xyz, _82);
+                    break;
+                }
+                case 20u:
+                {
+                    _312 = float4(_193.xyz + (_217.xyz * (1.0 - _193.w)), _82);
+                    break;
+                }
+                case 21u:
+                {
+                    _312 = float4((float3(1.0) - _193.xyz) * _217.xyz, _82);
+                    break;
+                }
+                case 24u:
+                {
+                    _312 = float4(fast::clamp(4.0 * dot(_193.xyz - float3(0.5), _217.xyz - float3(0.5)), 0.0, 1.0));
+                    break;
+                }
+                default:
+                {
+                    _312 = _193;
+                    break;
+                }
+            }
+            float _435;
+            if (FFFragmentUniforms.ff_fs_u.stages[_126].ops.w > 1u)
+            {
+                float4 _328;
+                switch (FFFragmentUniforms.ff_fs_u.stages[_126].ops2.x & 15u)
+                {
+                    case 0u:
+                    {
+                        _328 = in.in_var_TEXCOORD0;
+                        break;
+                    }
+                    case 1u:
+                    {
+                        _328 = _123;
+                        break;
+                    }
+                    case 2u:
+                    {
+                        _328 = _169;
+                        break;
+                    }
+                    case 3u:
+                    {
+                        _328 = FFFragmentUniforms.ff_fs_u.tfactor;
+                        break;
+                    }
+                    case 4u:
+                    {
+                        _328 = in.in_var_TEXCOORD1;
+                        break;
+                    }
+                    case 5u:
+                    {
+                        _328 = float4(0.0);
+                        break;
+                    }
+                    default:
+                    {
+                        _328 = _123;
+                        break;
+                    }
+                }
+                float4 _334;
+                if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops2.x & 16u) != 0u)
+                {
+                    _334 = float4(1.0) - _328;
+                }
+                else
+                {
+                    _334 = _328;
+                }
+                float4 _341;
+                if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops2.x & 32u) != 0u)
+                {
+                    _341 = float4(_334.w);
+                }
+                else
+                {
+                    _341 = _334;
+                }
+                float4 _352;
+                switch (FFFragmentUniforms.ff_fs_u.stages[_126].ops2.y & 15u)
+                {
+                    case 0u:
+                    {
+                        _352 = in.in_var_TEXCOORD0;
+                        break;
+                    }
+                    case 1u:
+                    {
+                        _352 = _123;
+                        break;
+                    }
+                    case 2u:
+                    {
+                        _352 = _169;
+                        break;
+                    }
+                    case 3u:
+                    {
+                        _352 = FFFragmentUniforms.ff_fs_u.tfactor;
+                        break;
+                    }
+                    case 4u:
+                    {
+                        _352 = in.in_var_TEXCOORD1;
+                        break;
+                    }
+                    case 5u:
+                    {
+                        _352 = float4(0.0);
+                        break;
+                    }
+                    default:
+                    {
+                        _352 = _123;
+                        break;
+                    }
+                }
+                float4 _358;
+                if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops2.y & 16u) != 0u)
+                {
+                    _358 = float4(1.0) - _352;
+                }
+                else
+                {
+                    _358 = _352;
+                }
+                float4 _365;
+                if ((FFFragmentUniforms.ff_fs_u.stages[_126].ops2.y & 32u) != 0u)
+                {
+                    _365 = float4(_358.w);
+                }
+                else
+                {
+                    _365 = _358;
+                }
+                float4 _433;
+                switch (FFFragmentUniforms.ff_fs_u.stages[_126].ops.w)
+                {
+                    case 2u:
+                    {
+                        _433 = _341;
+                        break;
+                    }
+                    case 3u:
+                    {
+                        _433 = _365;
+                        break;
+                    }
+                    case 4u:
+                    {
+                        _433 = _341 * _365;
+                        break;
+                    }
+                    case 5u:
+                    {
+                        _433 = (_341 * _365) * 2.0;
+                        break;
+                    }
+                    case 6u:
+                    {
+                        _433 = (_341 * _365) * 4.0;
+                        break;
+                    }
+                    case 7u:
+                    {
+                        _433 = _341 + _365;
+                        break;
+                    }
+                    case 8u:
+                    {
+                        _433 = (_341 + _365) - float4(0.5);
+                        break;
+                    }
+                    case 9u:
+                    {
+                        _433 = ((_341 + _365) - float4(0.5)) * 2.0;
+                        break;
+                    }
+                    case 10u:
+                    {
+                        _433 = _341 - _365;
+                        break;
+                    }
+                    case 11u:
+                    {
+                        _433 = (_341 + _365) - (_341 * _365);
+                        break;
+                    }
+                    case 12u:
+                    {
+                        _433 = mix(_365, _341, float4(in.in_var_TEXCOORD0.w));
+                        break;
+                    }
+                    case 13u:
+                    {
+                        _433 = mix(_365, _341, float4(_169.w));
+                        break;
+                    }
+                    case 14u:
+                    {
+                        _433 = mix(_365, _341, float4(FFFragmentUniforms.ff_fs_u.tfactor.w));
+                        break;
+                    }
+                    case 15u:
+                    {
+                        _433 = _341 + (_365 * (1.0 - _169.w));
+                        break;
+                    }
+                    case 16u:
+                    {
+                        _433 = mix(_365, _341, float4(_123.w));
+                        break;
+                    }
+                    case 18u:
+                    {
+                        _433 = float4(_82, _82, _82, _341.w);
+                        break;
+                    }
+                    case 19u:
+                    {
+                        _433 = float4(_82, _82, _82, _341.w);
+                        break;
+                    }
+                    case 20u:
+                    {
+                        _433 = float4(_82, _82, _82, _341.w);
+                        break;
+                    }
+                    case 21u:
+                    {
+                        _433 = float4(_82, _82, _82, _341.w);
+                        break;
+                    }
+                    case 24u:
+                    {
+                        _433 = float4(fast::clamp(4.0 * dot(_341.xyz - float3(0.5), _365.xyz - float3(0.5)), 0.0, 1.0));
+                        break;
+                    }
+                    default:
+                    {
+                        _433 = _341;
+                        break;
+                    }
+                }
+                _435 = _433.w;
+            }
+            else
+            {
+                _435 = _123.w;
+            }
+            _124 = fast::clamp(float4(_312.xyz, _435), float4(0.0), float4(1.0));
+        }
+        if (_128)
+        {
+            discard_fragment();
+        }
+        float4 _455;
+        if ((FFFragmentUniforms.ff_fs_u.flags.x & 32u) != 0u)
+        {
+            _455 = float4(fast::clamp(_123.xyz + in.in_var_TEXCOORD1.xyz, float3(0.0), float3(1.0)), _123.w);
+        }
+        else
+        {
+            _455 = _123;
+        }
+        if ((FFFragmentUniforms.ff_fs_u.flags.x & 512u) != 0u)
+        {
+            float _463 = floor((_455.w * 255.0) + 0.5);
+            bool _481;
+            switch (FFFragmentUniforms.ff_fs_u.flags.y)
+            {
+                case 1u:
+                {
+                    _481 = false;
+                    break;
+                }
+                case 2u:
+                {
+                    _481 = _463 < FFFragmentUniforms.ff_fs_u.alpha_fog.x;
+                    break;
+                }
+                case 3u:
+                {
+                    _481 = _463 == FFFragmentUniforms.ff_fs_u.alpha_fog.x;
+                    break;
+                }
+                case 4u:
+                {
+                    _481 = _463 <= FFFragmentUniforms.ff_fs_u.alpha_fog.x;
+                    break;
+                }
+                case 5u:
+                {
+                    _481 = _463 > FFFragmentUniforms.ff_fs_u.alpha_fog.x;
+                    break;
+                }
+                case 6u:
+                {
+                    _481 = _463 != FFFragmentUniforms.ff_fs_u.alpha_fog.x;
+                    break;
+                }
+                case 7u:
+                {
+                    _481 = _463 >= FFFragmentUniforms.ff_fs_u.alpha_fog.x;
+                    break;
+                }
+                default:
+                {
+                    _481 = true;
+                    break;
+                }
+            }
+            if (!_481)
+            {
+                discard_fragment();
+            }
+        }
+        float4 _535;
+        if ((FFFragmentUniforms.ff_fs_u.flags.x & 1024u) != 0u)
+        {
+            float _492 = abs(in.in_var_TEXCOORD4.y);
+            float _524;
+            if (FFFragmentUniforms.ff_fs_u.flags.z == 0u)
+            {
+                _524 = in.in_var_TEXCOORD4.x;
+            }
+            else
+            {
+                float _521;
+                if (FFFragmentUniforms.ff_fs_u.flags.z == 1u)
+                {
+                    _521 = exp((-FFFragmentUniforms.ff_fs_u.alpha_fog.w) * _492);
+                }
+                else
+                {
+                    float _516;
+                    if (FFFragmentUniforms.ff_fs_u.flags.z == 2u)
+                    {
+                        float _512 = FFFragmentUniforms.ff_fs_u.alpha_fog.w * _492;
+                        _516 = exp((-_512) * _512);
+                    }
+                    else
+                    {
+                        _516 = (FFFragmentUniforms.ff_fs_u.alpha_fog.z - _492) / precise::max(FFFragmentUniforms.ff_fs_u.alpha_fog.z - FFFragmentUniforms.ff_fs_u.alpha_fog.y, 9.9999999747524270787835121154785e-07);
+                    }
+                    _521 = _516;
+                }
+                _524 = _521;
+            }
+            _535 = float4(mix(FFFragmentUniforms.ff_fs_u.fog_color.xyz, _455.xyz, float3(fast::clamp(_524, 0.0, 1.0))), _455.w);
+        }
+        else
+        {
+            _535 = _455;
+        }
+        _536 = _535;
+        break;
+    } while(false);
+    out.out_var_SV_Target0 = _536;
+    return out;
+}
+
