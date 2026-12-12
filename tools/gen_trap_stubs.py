@@ -13,7 +13,8 @@ Output: an assembly file defining each missing symbol:
 
 A report (missing.txt) lists everything, for triage.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse
+import json, os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,11 +24,12 @@ LINE = re.compile(r"^(\S+) = (\.[\w$]+):0x([0-9A-Fa-f]+); // type:(\w+)(?: size:
 PAGE = 16384
 
 # Symbols the platform provides lazily or that must stay undefined for the dynamic linker.
-SYSTEM_PREFIXES = ("_SDL_", "dyld_stub_binder", "___", "_OBJC_", "__Unwind", "_objc_")
+SYSTEM_PREFIXES = ("_bw1_missing_data_", "_SDL_", "dyld_stub_binder", "___", "_OBJC_", "__Unwind", "_objc_")
 
 
 def run(cmd, text):
-    return subprocess.run(cmd, input=text, capture_output=True, text=True, check=True).stdout
+    # llvm-undname exits non-zero when any name fails to demangle; its output is still line-aligned.
+    return subprocess.run(cmd, input=text, capture_output=True, text=True).stdout
 
 
 def itanium_demangle(names):
@@ -110,14 +112,16 @@ def build_index(version, cache):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("undefined", help="nm -u output")
+    ap.add_argument("probe", help="probe executable linked with -undefined dynamic_lookup")
     ap.add_argument("--version", default="BW1W120")
     ap.add_argument("--out-dir", required=True)
     a = ap.parse_args()
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    syms = sorted({l.strip() for l in Path(a.undefined).read_text().splitlines() if l.strip()})
+    undefined = subprocess.run(["nm", "-u", a.probe], check=True, capture_output=True, text=True).stdout
+    (out / "undefined.txt").write_text(undefined)
+    syms = sorted({l.strip() for l in undefined.splitlines() if l.strip()})
     syms = [s for s in syms if not s.startswith(SYSTEM_PREFIXES)]
     idx = build_index(a.version, out / "symbol-index.json")
     dm = itanium_demangle(syms)
