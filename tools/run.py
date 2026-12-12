@@ -37,7 +37,8 @@ for kv in a.env:
 
 start = time.time()
 with open(log_path, "w") as log:
-    proc = subprocess.Popen([str(exe), *a.args], stdout=log, stderr=subprocess.STDOUT, env=env)
+    proc = subprocess.Popen([str(exe), *a.args], stdout=log, stderr=subprocess.STDOUT, env=env,
+                            cwd=a.game_dir)  # static initializers run before main() can chdir
     try:
         code = proc.wait(timeout=a.timeout)
         outcome = None
