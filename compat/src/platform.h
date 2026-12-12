@@ -38,4 +38,10 @@ SDL_Window* MainSDLWindow();
 // Drains SDL events into the Win32 message queue; called by PeekMessage/GetMessage and DirectInput.
 void PumpSDLEvents();
 
+namespace user32
+{
+// Records the display mode DirectDraw's SetDisplayMode asked for, as ChangeDisplaySettings does: the display
+// is never really switched, but GetSystemMetrics(SM_CXSCREEN) and friends report it.
+void SetVirtualDisplayMode(int width, int height, int bitsPerPixel);
+} // namespace user32
 } // namespace bw1

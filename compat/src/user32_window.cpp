@@ -155,6 +155,15 @@ void GetVirtualDisplayMode(int* width, int* height, int* bitsPerPixel)
 	*bitsPerPixel = g_mode.bitsPerPixel;
 }
 
+void SetVirtualDisplayMode(int width, int height, int bitsPerPixel)
+{
+	ReadDesktop();
+	std::lock_guard<std::mutex> guard(g_lock);
+	g_mode.width = width;
+	g_mode.height = height;
+	g_mode.bitsPerPixel = bitsPerPixel;
+}
+
 Window* AddVirtualWindow(std::unique_ptr<Window> window)
 {
 	Window* raw = window.get();

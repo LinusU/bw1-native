@@ -503,6 +503,7 @@ HRESULT DirectDraw::SetDisplayMode(DWORD w, DWORD h, DWORD bpp, DWORD, DWORD)
 	mode_h = (int)h;
 	mode_bpp = (int)bpp;
 	mode_set = true;
+	bw1::user32::SetVirtualDisplayMode(mode_w, mode_h, mode_bpp);
 	if (g_log_level)
 		LogF("SetDisplayMode %ux%ux%u", w, h, bpp);
 	return DD_OK;
