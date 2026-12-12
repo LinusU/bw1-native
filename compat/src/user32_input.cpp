@@ -1,0 +1,570 @@
+// SDL events -> Win32 messages and input state: keyboard, mouse, cursor, capture.
+//
+// Everything that touches SDL runs on the UI thread. The game's mouse thread polls GetAsyncKeyState and
+// GetCursorPos, so those answer from the state the pump caches in Input().
+#include "user32_internal.h"
+
+#include <cmath>
+
+namespace bw1::user32
+{
+namespace
+{
+std::atomic<bool> g_appActive{true};
+HWND g_capture = nullptr;
+int g_showCount = 0;
+HCURSOR g_cursor = nullptr;
+bool g_cursorSet = false;
+float g_wheelRemainder = 0;
+// SetCursorPos asks SDL to warp the pointer, which SDL reports as a motion event; DirectInput's raw
+// deltas must not see it.
+struct Warp
+{
+	bool pending = false;
+	int x = 0, y = 0;
+} g_warp;
+// A warp requested off the UI thread, carried out by the next pump.
+std::atomic<bool> g_deferredWarp{false};
+std::atomic<int> g_deferredWarpX{0}, g_deferredWarpY{0};
+
+int ModifierFlags()
+{
+	InputState& in = Input();
+	int flags = 0;
+	if (in.vkDown[VK_SHIFT])
+		flags |= MK_SHIFT;
+	if (in.vkDown[VK_CONTROL])
+		flags |= MK_CONTROL;
+	return flags;
+}
+
+int ButtonFlags()
+{
+	InputState& in = Input();
+	int flags = 0;
+	if (in.vkDown[VK_LBUTTON])
+		flags |= MK_LBUTTON;
+	if (in.vkDown[VK_RBUTTON])
+		flags |= MK_RBUTTON;
+	if (in.vkDown[VK_MBUTTON])
+		flags |= MK_MBUTTON;
+	if (in.vkDown[VK_XBUTTON1])
+		flags |= MK_XBUTTON1;
+	if (in.vkDown[VK_XBUTTON2])
+		flags |= MK_XBUTTON2;
+	return flags | ModifierFlags();
+}
+
+LPARAM PointParam(int x, int y) { return MAKELPARAM((WORD)(short)x, (WORD)(short)y); }
+
+void SetVK(int vk, bool down) { Input().vkDown[vk & 0xFF] = down; }
+
+// Keeps the generic Shift/Ctrl/Alt virtual keys in step with their left/right halves.
+void UpdateModifierVK(int vk, bool down)
+{
+	InputState& in = Input();
+	SetVK(vk, down);
+	if (vk == VK_LSHIFT || vk == VK_RSHIFT)
+		SetVK(VK_SHIFT, in.vkDown[VK_LSHIFT] || in.vkDown[VK_RSHIFT]);
+	else if (vk == VK_LCONTROL || vk == VK_RCONTROL)
+		SetVK(VK_CONTROL, in.vkDown[VK_LCONTROL] || in.vkDown[VK_RCONTROL]);
+	else if (vk == VK_LMENU || vk == VK_RMENU)
+		SetVK(VK_MENU, in.vkDown[VK_LMENU] || in.vkDown[VK_RMENU]);
+}
+
+int GenericVK(int vk)
+{
+	switch (vk)
+	{
+	case VK_LSHIFT:
+	case VK_RSHIFT:
+		return VK_SHIFT;
+	case VK_LCONTROL:
+	case VK_RCONTROL:
+		return VK_CONTROL;
+	case VK_LMENU:
+	case VK_RMENU:
+		return VK_MENU;
+	}
+	return vk;
+}
+
+void ReleaseAllInput()
+{
+	InputState& in = Input();
+	for (auto& down : in.vkDown)
+		down = false;
+}
+
+// Code points in 0x80-0x9F of the Windows ANSI code page that are not at their Unicode value.
+int AnsiFromUnicode(uint32_t cp)
+{
+	if (cp < 0x80 || (cp >= 0xA0 && cp <= 0xFF))
+		return (int)cp;
+	static const struct
+	{
+		uint32_t unicode;
+		uint8_t ansi;
+	} kExtra[] = {{0x20AC, 0x80}, {0x201A, 0x82}, {0x0192, 0x83}, {0x201E, 0x84}, {0x2026, 0x85}, {0x2020, 0x86},
+	              {0x2021, 0x87}, {0x02C6, 0x88}, {0x2030, 0x89}, {0x0160, 0x8A}, {0x2039, 0x8B}, {0x0152, 0x8C},
+	              {0x017D, 0x8E}, {0x2018, 0x91}, {0x2019, 0x92}, {0x201C, 0x93}, {0x201D, 0x94}, {0x2022, 0x95},
+	              {0x2013, 0x96}, {0x2014, 0x97}, {0x02DC, 0x98}, {0x2122, 0x99}, {0x0161, 0x9A}, {0x203A, 0x9B},
+	              {0x0153, 0x9C}, {0x017E, 0x9E}, {0x0178, 0x9F}};
+	for (const auto& entry : kExtra)
+		if (entry.unicode == cp)
+			return entry.ansi;
+	return -1;
+}
+
+void PostText(Window* window, const char* utf8)
+{
+	HWND hwnd = ToHandle(window);
+	while (*utf8)
+	{
+		size_t length = SDL_strlen(utf8);
+		const char* cursor = utf8;
+		uint32_t cp = SDL_StepUTF8(&cursor, &length);
+		utf8 = cursor;
+		if (cp == 0)
+			break;
+		int ansi = AnsiFromUnicode(cp);
+		if (ansi >= 0)
+			Post(hwnd, WM_CHAR, (WPARAM)ansi, 1);
+		else if (cp < 0x10000)
+			Post(hwnd, WM_USER + 0x10, (WPARAM)cp, 0); // the game's path for characters its ANSI one cannot carry
+	}
+}
+
+void HandleKey(Window* window, const SDL_KeyboardEvent& key)
+{
+	const KeyInfo* info = KeyFromScancode(key.scancode);
+	if (!info)
+		return;
+	bool down = key.down;
+	if (info->vk == VK_LSHIFT || info->vk == VK_RSHIFT || info->vk == VK_LCONTROL || info->vk == VK_RCONTROL ||
+	    info->vk == VK_LMENU || info->vk == VK_RMENU)
+		UpdateModifierVK(info->vk, down);
+	else
+		SetVK(info->vk, down);
+
+	bool alt = (key.mod & SDL_KMOD_ALT) != 0 || info->vk == VK_LMENU || info->vk == VK_RMENU;
+	bool sys = (alt && !(key.mod & SDL_KMOD_CTRL)) || info->vk == VK_F10;
+	LPARAM lParam = 1 | ((LPARAM)info->set1 << 16) | ((LPARAM)info->extended << 24) | ((LPARAM)(alt ? 1 : 0) << 29);
+	if (!down)
+		lParam |= (LPARAM)1 << 30 | (LPARAM)1 << 31;
+	else if (key.repeat)
+		lParam |= (LPARAM)1 << 30;
+	lParam = (LPARAM)(int32_t)(uint32_t)lParam;
+	UINT message = down ? (sys ? WM_SYSKEYDOWN : WM_KEYDOWN) : (sys ? WM_SYSKEYUP : WM_KEYUP);
+	Post(ToHandle(window), message, (WPARAM)GenericVK(info->vk), lParam);
+
+	// SDL's text input does not report these; Windows turns them into characters.
+	if (down && !(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+	{
+		switch (info->vk)
+		{
+		case VK_RETURN:
+			Post(ToHandle(window), WM_CHAR, '\r', lParam);
+			break;
+		case VK_BACK:
+			Post(ToHandle(window), WM_CHAR, '\b', lParam);
+			break;
+		case VK_TAB:
+			Post(ToHandle(window), WM_CHAR, '\t', lParam);
+			break;
+		case VK_ESCAPE:
+			Post(ToHandle(window), WM_CHAR, 0x1B, lParam);
+			break;
+		}
+	}
+}
+
+void HandleMotion(Window* window, const SDL_MouseMotionEvent& motion)
+{
+	InputState& in = Input();
+	int x = (int)std::floor(motion.x);
+	int y = (int)std::floor(motion.y);
+	in.mouseX = x;
+	in.mouseY = y;
+	if (g_warp.pending && x == g_warp.x && y == g_warp.y)
+		g_warp.pending = false;
+	else
+	{
+		in.deltaX += (int)std::lround(motion.xrel);
+		in.deltaY += (int)std::lround(motion.yrel);
+	}
+	Post(ToHandle(window), WM_MOUSEMOVE, (WPARAM)ButtonFlags(), PointParam(x, y));
+}
+
+void HandleButton(Window* window, const SDL_MouseButtonEvent& button)
+{
+	InputState& in = Input();
+	int x = (int)std::floor(button.x);
+	int y = (int)std::floor(button.y);
+	in.mouseX = x;
+	in.mouseY = y;
+
+	struct Mapping
+	{
+		int vk;
+		UINT down, up, doubleClick;
+		WORD xButton;
+	};
+	Mapping mapping;
+	switch (button.button)
+	{
+	case SDL_BUTTON_LEFT:
+		mapping = {VK_LBUTTON, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, 0};
+		break;
+	case SDL_BUTTON_RIGHT:
+		mapping = {VK_RBUTTON, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_RBUTTONDBLCLK, 0};
+		break;
+	case SDL_BUTTON_MIDDLE:
+		mapping = {VK_MBUTTON, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MBUTTONDBLCLK, 0};
+		break;
+	case SDL_BUTTON_X1:
+		mapping = {VK_XBUTTON1, WM_XBUTTONDOWN, WM_XBUTTONUP, WM_XBUTTONDBLCLK, XBUTTON1};
+		break;
+	case SDL_BUTTON_X2:
+		mapping = {VK_XBUTTON2, WM_XBUTTONDOWN, WM_XBUTTONUP, WM_XBUTTONDBLCLK, XBUTTON2};
+		break;
+	default:
+		return;
+	}
+	SetVK(mapping.vk, button.down);
+	UINT message = button.down ? mapping.down : mapping.up;
+	// As in Windows, the second click of a double click is reported as a double-click message instead.
+	if (button.down && button.clicks >= 2 && window->cls && (window->cls->style & CS_DBLCLKS))
+		message = mapping.doubleClick;
+	WPARAM wParam = (WPARAM)ButtonFlags();
+	if (mapping.xButton)
+		wParam |= (WPARAM)mapping.xButton << 16;
+	Post(ToHandle(window), message, wParam, PointParam(x, y));
+}
+
+void HandleWheel(Window* window, const SDL_MouseWheelEvent& wheel)
+{
+	float notches = wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -wheel.y : wheel.y;
+	g_wheelRemainder += notches * WHEEL_DELTA;
+	int delta = (int)g_wheelRemainder;
+	g_wheelRemainder -= (float)delta;
+	if (delta == 0)
+		return;
+	InputState& in = Input();
+	in.deltaWheel += delta;
+	WPARAM wParam = ((WPARAM)(WORD)(short)delta << 16) | (WPARAM)(WORD)ButtonFlags();
+	Post(ToHandle(window), WM_MOUSEWHEEL, wParam, PointParam(in.mouseX, in.mouseY));
+}
+
+void HandleWindowEvent(Window* window, const SDL_Event& event)
+{
+	HWND hwnd = ToHandle(window);
+	switch (event.type)
+	{
+	case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+		Post(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
+		break;
+	case SDL_EVENT_WINDOW_FOCUS_GAINED:
+		SetAppActive(true);
+		Post(hwnd, WM_ACTIVATEAPP, TRUE, 0);
+		Post(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
+		Post(hwnd, WM_SETFOCUS, 0, 0);
+		break;
+	case SDL_EVENT_WINDOW_FOCUS_LOST:
+		SetAppActive(false);
+		ReleaseAllInput();
+		Post(hwnd, WM_ACTIVATE, WA_INACTIVE, 0);
+		Post(hwnd, WM_ACTIVATEAPP, FALSE, 0);
+		Post(hwnd, WM_KILLFOCUS, 0, 0);
+		break;
+	case SDL_EVENT_WINDOW_RESIZED:
+		if (event.window.data1 != window->width || event.window.data2 != window->height)
+		{
+			window->width = event.window.data1;
+			window->height = event.window.data2;
+			Post(hwnd, WM_SIZE, SIZE_RESTORED, PointParam(window->width, window->height));
+		}
+		break;
+	case SDL_EVENT_WINDOW_MINIMIZED:
+		Post(hwnd, WM_SIZE, SIZE_MINIMIZED, 0);
+		break;
+	case SDL_EVENT_WINDOW_RESTORED:
+		Post(hwnd, WM_SIZE, SIZE_RESTORED, PointParam(window->width, window->height));
+		break;
+	case SDL_EVENT_WINDOW_EXPOSED:
+		window->needsPaint = true;
+		break;
+	case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+		if (window->trackLeave)
+		{
+			window->trackLeave = false;
+			Post(hwnd, WM_MOUSELEAVE, 0, 0);
+		}
+		break;
+	default:
+		break;
+	}
+}
+
+void Handle(const SDL_Event& event)
+{
+	Window* window = MainWindow();
+	if (event.type == SDL_EVENT_QUIT)
+	{
+		if (window)
+			Post(ToHandle(window), WM_SYSCOMMAND, SC_CLOSE, 0);
+		else
+			PostQuitMessage(0);
+		return;
+	}
+	if (!window || !window->sdl)
+		return;
+	SDL_WindowID id = SDL_GetWindowID(window->sdl);
+	if (event.type >= SDL_EVENT_WINDOW_FIRST && event.type <= SDL_EVENT_WINDOW_LAST)
+	{
+		if (event.window.windowID == id)
+			HandleWindowEvent(window, event);
+		return;
+	}
+	switch (event.type)
+	{
+	case SDL_EVENT_KEY_DOWN:
+	case SDL_EVENT_KEY_UP:
+		if (event.key.windowID == id)
+			HandleKey(window, event.key);
+		break;
+	case SDL_EVENT_TEXT_INPUT:
+		if (event.text.windowID == id)
+			PostText(window, event.text.text);
+		break;
+	case SDL_EVENT_MOUSE_MOTION:
+		if (event.motion.windowID == id)
+			HandleMotion(window, event.motion);
+		break;
+	case SDL_EVENT_MOUSE_BUTTON_DOWN:
+	case SDL_EVENT_MOUSE_BUTTON_UP:
+		if (event.button.windowID == id)
+			HandleButton(window, event.button);
+		break;
+	case SDL_EVENT_MOUSE_WHEEL:
+		if (event.wheel.windowID == id)
+			HandleWheel(window, event.wheel);
+		break;
+	default:
+		break;
+	}
+}
+
+void ApplyCursor()
+{
+	if (!g_cursorSet)
+		return;
+	if (g_cursor && g_showCount >= 0)
+		SDL_ShowCursor();
+	else
+		SDL_HideCursor();
+}
+
+void WarpTo(int x, int y)
+{
+	Window* window = MainWindow();
+	if (!window || !window->sdl)
+		return;
+	g_warp = {true, x, y};
+	SDL_WarpMouseInWindow(window->sdl, (float)x, (float)y);
+}
+} // namespace
+
+InputState& Input()
+{
+	static InputState state;
+	return state;
+}
+
+void SetAppActive(bool active) { g_appActive = active; }
+bool AppActive() { return g_appActive; }
+
+void Pump(int waitMs)
+{
+	if (!IsUIThread())
+		return;
+	if (g_deferredWarp.exchange(false))
+		WarpTo(g_deferredWarpX, g_deferredWarpY);
+	SDL_Event event;
+	bool have = waitMs > 0 ? SDL_WaitEventTimeout(&event, waitMs) : SDL_PollEvent(&event);
+	while (have)
+	{
+		Handle(event);
+		have = SDL_PollEvent(&event);
+	}
+}
+} // namespace bw1::user32
+
+namespace bw1
+{
+SDL_Window* MainSDLWindow()
+{
+	user32::Window* window = user32::MainWindow();
+	return window ? window->sdl : nullptr;
+}
+
+void PumpSDLEvents() { user32::Pump(0); }
+} // namespace bw1
+
+using namespace bw1::user32;
+
+extern "C"
+{
+SHORT WINAPI GetAsyncKeyState(int vKey) { return Input().vkDown[vKey & 0xFF] ? (SHORT)0x8000 : 0; }
+
+SHORT WINAPI GetKeyState(int nVirtKey) { return GetAsyncKeyState(nVirtKey); }
+
+BOOL WINAPI GetKeyboardState(PBYTE lpKeyState)
+{
+	for (int vk = 0; vk < 256; ++vk)
+		lpKeyState[vk] = Input().vkDown[vk] ? 0x80 : 0;
+	return TRUE;
+}
+
+static int KeyName(LONG lParam, char* out, int size)
+{
+	const KeyInfo* key = KeyFromSet1((uint8_t)(lParam >> 16), (lParam >> 24) & 1);
+	if (!key || size <= 0)
+		return 0;
+	const char* name = key->name;
+	// Bit 25 asks for the name without the left/right distinction.
+	if (lParam & (1 << 25))
+	{
+		if (key->vk == VK_LSHIFT || key->vk == VK_RSHIFT)
+			name = "Shift";
+		else if (key->vk == VK_LCONTROL || key->vk == VK_RCONTROL)
+			name = "Ctrl";
+		else if (key->vk == VK_LMENU || key->vk == VK_RMENU)
+			name = "Alt";
+	}
+	int length = (int)strlen(name);
+	if (length > size - 1)
+		length = size - 1;
+	memcpy(out, name, length);
+	out[length] = 0;
+	return length;
+}
+
+int WINAPI GetKeyNameTextA(LONG lParam, LPSTR lpString, int cchSize) { return KeyName(lParam, lpString, cchSize); }
+
+int WINAPI GetKeyNameTextW(LONG lParam, LPWSTR lpString, int cchSize)
+{
+	char name[32];
+	int length = KeyName(lParam, name, std::min<int>(cchSize, sizeof(name)));
+	for (int i = 0; i <= length; ++i)
+		lpString[i] = (unsigned char)name[i];
+	return length;
+}
+
+HKL WINAPI GetKeyboardLayout(DWORD idThread)
+{
+	(void)idThread;
+	return reinterpret_cast<HKL>((uintptr_t)0x04090409); // English (United States)
+}
+
+UINT WINAPI GetKeyboardLayoutList(int nBuff, HKL* lpList)
+{
+	if (nBuff > 0)
+		lpList[0] = GetKeyboardLayout(0);
+	return 1;
+}
+
+BOOL WINAPI GetKeyboardLayoutNameA(LPSTR pwszKLID)
+{
+	strcpy(pwszKLID, "00000409");
+	return TRUE;
+}
+
+BOOL WINAPI MessageBeep(UINT uType)
+{
+	(void)uType;
+	return TRUE;
+}
+
+BOOL WINAPI GetCursorPos(LPPOINT lpPoint)
+{
+	lpPoint->x = Input().mouseX;
+	lpPoint->y = Input().mouseY;
+	return TRUE;
+}
+
+BOOL WINAPI SetCursorPos(int X, int Y)
+{
+	Input().mouseX = X;
+	Input().mouseY = Y;
+	if (IsUIThread())
+		WarpTo(X, Y);
+	else
+	{
+		g_deferredWarpX = X;
+		g_deferredWarpY = Y;
+		g_deferredWarp = true;
+	}
+	return TRUE;
+}
+
+HCURSOR WINAPI SetCursor(HCURSOR hCursor)
+{
+	HCURSOR previous = g_cursor;
+	g_cursor = hCursor;
+	g_cursorSet = true;
+	if (IsUIThread())
+		ApplyCursor();
+	return previous;
+}
+
+HCURSOR WINAPI GetCursor(void) { return g_cursor; }
+
+int WINAPI ShowCursor(BOOL bShow)
+{
+	g_showCount += bShow ? 1 : -1;
+	g_cursorSet = true;
+	if (IsUIThread())
+		ApplyCursor();
+	return g_showCount;
+}
+
+HWND WINAPI SetCapture(HWND hWnd)
+{
+	HWND previous = g_capture;
+	g_capture = hWnd;
+	if (IsUIThread())
+		SDL_CaptureMouse(true);
+	return previous;
+}
+
+BOOL WINAPI ReleaseCapture(void)
+{
+	g_capture = nullptr;
+	if (IsUIThread())
+		SDL_CaptureMouse(false);
+	return TRUE;
+}
+
+HWND WINAPI GetCapture(void) { return g_capture; }
+
+BOOL WINAPI TrackMouseEvent(LPTRACKMOUSEEVENT lpEventTrack)
+{
+	Window* window = Find(lpEventTrack->hwndTrack);
+	if (!window)
+		return FALSE;
+	DWORD flags = lpEventTrack->dwFlags;
+	if (flags & TME_HOVER)
+		BW1_UNIMPLEMENTED("TrackMouseEvent(TME_HOVER)");
+	if (flags & TME_QUERY)
+	{
+		lpEventTrack->dwFlags = window->trackLeave ? TME_LEAVE : 0;
+		return TRUE;
+	}
+	if (flags & TME_LEAVE)
+		window->trackLeave = !(flags & TME_CANCEL);
+	return TRUE;
+}
+
+BOOL WINAPI _TrackMouseEvent(LPTRACKMOUSEEVENT lpEventTrack) { return TrackMouseEvent(lpEventTrack); }
+} // extern "C"
