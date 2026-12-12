@@ -114,6 +114,9 @@ void Flush(bool wait);
 // Flushes, then copies the RGBA8 contents of `tex` into `out` (w*h*4).
 bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out);
 
+// Saves the frame of the next present (the game-space image, before letterboxing) to `path` as a PNG.
+void SaveNextPresent(const char* path);
+
 // Window mapping of the last present: the letterboxed rectangle in window pixels and the source size.
 struct PresentInfo
 {

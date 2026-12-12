@@ -5,6 +5,11 @@
 #include "user32_internal.h"
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+
+#include "gpu.h"
 
 namespace bw1::user32
 {
@@ -373,6 +378,264 @@ void WarpTo(int x, int y)
 	g_warp = {true, x, y};
 	SDL_WarpMouseInWindow(window->sdl, (float)x, (float)y);
 }
+
+// Scripted input for automated runs: BW1_INPUT_SCRIPT=<file>. One action per line, injected as SDL events
+// from the pump so the game sees what a person at the keyboard would produce. Coordinates are game space
+// (the letterboxed back buffer); "#" starts a comment.
+//   wait <ms>               pause the script
+//   text <utf8>             SDL text input (what typing a name produces; key-down alone does not type)
+//   key <SDL key name>      press and release, e.g. Return, Escape, F1, A
+//   move <x> <y>
+//   click <x> <y> [left|right]
+//   drag <x1> <y1> <x2> <y2> [left|right]
+//   shot <path>             save the next presented frame as a PNG
+//   quit                    post SDL_EVENT_QUIT
+namespace script
+{
+struct Step
+{
+	enum Kind
+	{
+		WAIT,
+		TEXT,
+		KEY,
+		MOVE,
+		BUTTON,
+		SHOT,
+		QUIT
+	} kind = WAIT;
+	int delayMs = 0; // before the next step
+	std::string text;
+	float x = 0, y = 0;
+	int button = SDL_BUTTON_LEFT;
+	bool down = false;
+};
+
+std::vector<Step> g_steps;
+size_t g_next = 0;
+Uint64 g_resumeAt = 0;
+bool g_loaded = false;
+
+constexpr int kPressMs = 60;
+constexpr int kDragSteps = 8;
+
+void Add(Step::Kind kind, int delayMs, float x = 0, float y = 0)
+{
+	Step step;
+	step.kind = kind;
+	step.delayMs = delayMs;
+	step.x = x;
+	step.y = y;
+	g_steps.push_back(step);
+}
+
+void AddButton(float x, float y, int button, bool down, int delayMs)
+{
+	Step step;
+	step.kind = Step::BUTTON;
+	step.delayMs = delayMs;
+	step.x = x;
+	step.y = y;
+	step.button = button;
+	step.down = down;
+	g_steps.push_back(step);
+}
+
+void Load()
+{
+	g_loaded = true;
+	const char* path = getenv("BW1_INPUT_SCRIPT");
+	if (!path || !*path)
+		return;
+	std::ifstream file(path);
+	if (!file)
+	{
+		fprintf(stderr, "bw1-input: cannot read %s\n", path);
+		return;
+	}
+	std::string line;
+	int lineNumber = 0;
+	while (std::getline(file, line))
+	{
+		++lineNumber;
+		bool isText = line.compare(0, 5, "text ") == 0;
+		size_t hash = isText ? std::string::npos : line.find('#');
+		if (hash != std::string::npos)
+			line.erase(hash);
+		std::istringstream words(line);
+		std::string verb;
+		if (!(words >> verb))
+			continue;
+		if (verb == "wait")
+		{
+			int ms = 0;
+			words >> ms;
+			Add(Step::WAIT, ms);
+		}
+		else if (verb == "text" || verb == "shot")
+		{
+			std::string rest;
+			std::getline(words, rest);
+			size_t first = rest.find_first_not_of(' ');
+			rest = first == std::string::npos ? "" : rest.substr(first);
+			Step step;
+			step.kind = verb == "text" ? Step::TEXT : Step::SHOT;
+			step.delayMs = 50;
+			step.text = rest;
+			g_steps.push_back(step);
+		}
+		else if (verb == "key")
+		{
+			Step step;
+			step.kind = Step::KEY;
+			words >> step.text;
+			step.down = true;
+			step.delayMs = kPressMs;
+			g_steps.push_back(step);
+			step.down = false;
+			step.delayMs = 50;
+			g_steps.push_back(step);
+		}
+		else if (verb == "move")
+		{
+			float x = 0, y = 0;
+			words >> x >> y;
+			Add(Step::MOVE, 50, x, y);
+		}
+		else if (verb == "click" || verb == "drag")
+		{
+			float x = 0, y = 0, x2 = 0, y2 = 0;
+			words >> x >> y;
+			if (verb == "drag")
+				words >> x2 >> y2;
+			else
+				x2 = x, y2 = y;
+			std::string which;
+			words >> which;
+			int button = which == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+			Add(Step::MOVE, kPressMs, x, y);
+			AddButton(x, y, button, true, kPressMs);
+			for (int i = 1; i <= kDragSteps && verb == "drag"; ++i)
+				Add(Step::MOVE, 20, x + (x2 - x) * i / kDragSteps, y + (y2 - y) * i / kDragSteps);
+			AddButton(x2, y2, button, false, 50);
+		}
+		else if (verb == "quit")
+			Add(Step::QUIT, 0);
+		else
+			fprintf(stderr, "bw1-input: %s:%d: unknown action '%s'\n", path, lineNumber, verb.c_str());
+	}
+}
+
+// Game-space point to the window coordinates SDL reports mouse events in.
+void ToWindow(Window* window, float gx, float gy, float* wx, float* wy)
+{
+	gpu::PresentInfo p = gpu::LastPresent();
+	if (p.w <= 0 || p.h <= 0 || p.src_w <= 0 || p.src_h <= 0)
+	{
+		*wx = gx;
+		*wy = gy;
+		return;
+	}
+	float density = SDL_GetWindowPixelDensity(window->sdl);
+	if (density <= 0)
+		density = 1;
+	*wx = (p.x + gx * p.w / p.src_w) / density;
+	*wy = (p.y + gy * p.h / p.src_h) / density;
+}
+
+void Execute(const Step& step, Window* window)
+{
+	SDL_WindowID id = SDL_GetWindowID(window->sdl);
+	SDL_Event event;
+	SDL_zero(event);
+	switch (step.kind)
+	{
+	case Step::WAIT:
+		break;
+	case Step::TEXT:
+		event.type = SDL_EVENT_TEXT_INPUT;
+		event.text.windowID = id;
+		event.text.text = SDL_strdup(step.text.c_str()); // owned by the event queue from here on
+		SDL_PushEvent(&event);
+		break;
+	case Step::KEY:
+	{
+		SDL_Scancode scancode = SDL_GetScancodeFromName(step.text.c_str());
+		if (scancode == SDL_SCANCODE_UNKNOWN)
+		{
+			SDL_Keycode key = SDL_GetKeyFromName(step.text.c_str());
+			if (key != SDLK_UNKNOWN)
+				scancode = SDL_GetScancodeFromKey(key, nullptr);
+		}
+		if (scancode == SDL_SCANCODE_UNKNOWN)
+		{
+			fprintf(stderr, "bw1-input: unknown key '%s'\n", step.text.c_str());
+			break;
+		}
+		event.type = step.down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+		event.key.windowID = id;
+		event.key.scancode = scancode;
+		event.key.key = SDL_GetKeyFromScancode(scancode, SDL_KMOD_NONE, false);
+		event.key.down = step.down;
+		SDL_PushEvent(&event);
+		break;
+	}
+	case Step::MOVE:
+	{
+		float wx, wy;
+		ToWindow(window, step.x, step.y, &wx, &wy);
+		event.type = SDL_EVENT_MOUSE_MOTION;
+		event.motion.windowID = id;
+		event.motion.x = wx;
+		event.motion.y = wy;
+		SDL_PushEvent(&event);
+		break;
+	}
+	case Step::BUTTON:
+	{
+		float wx, wy;
+		ToWindow(window, step.x, step.y, &wx, &wy);
+		event.type = step.down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+		event.button.windowID = id;
+		event.button.button = (Uint8)step.button;
+		event.button.down = step.down;
+		event.button.clicks = 1;
+		event.button.x = wx;
+		event.button.y = wy;
+		SDL_PushEvent(&event);
+		break;
+	}
+	case Step::SHOT:
+		gpu::SaveNextPresent(step.text.c_str());
+		break;
+	case Step::QUIT:
+		event.type = SDL_EVENT_QUIT;
+		SDL_PushEvent(&event);
+		break;
+	}
+}
+
+bool Active() { return g_next < g_steps.size(); }
+
+// Runs every step that is due. Called by the pump, on the UI thread.
+void Run()
+{
+	if (!g_loaded)
+		Load();
+	Window* window = MainWindow();
+	if (!window || !window->sdl)
+		return;
+	while (Active())
+	{
+		Uint64 now = SDL_GetTicks();
+		if (now < g_resumeAt)
+			return;
+		const Step& step = g_steps[g_next++];
+		Execute(step, window);
+		g_resumeAt = now + (Uint64)step.delayMs;
+	}
+}
+} // namespace script
 } // namespace
 
 InputState& Input()
@@ -390,6 +653,10 @@ void Pump(int waitMs)
 		return;
 	if (g_deferredWarp.exchange(false))
 		WarpTo(g_deferredWarpX, g_deferredWarpY);
+	script::Run();
+	// A pending script step must not wait behind a long blocking wait for events.
+	if (waitMs > 10 && script::Active())
+		waitMs = 10;
 	SDL_Event event;
 	bool have = waitMs > 0 ? SDL_WaitEventTimeout(&event, waitMs) : SDL_PollEvent(&event);
 	while (have)

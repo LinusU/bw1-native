@@ -12,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -105,6 +106,7 @@ struct State
 	uint32_t ibuf_size = 0;
 
 	PresentInfo last_present;
+	std::string shot_path; // set by SaveNextPresent
 	Stats stats;
 	Uint64 last_log = 0;
 	bool log = false;
@@ -561,6 +563,35 @@ void CmdDraw(const DrawDesc& d, const Vertex* vertices, uint32_t vertex_count, c
 		Flush(false);
 }
 
+void SaveNextPresent(const char* path)
+{
+	Guard g;
+	S.shot_path = path;
+}
+
+namespace
+{
+void SavePresented(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y, int src_w, int src_h)
+{
+	std::string path;
+	path.swap(S.shot_path);
+	std::vector<uint8_t> pixels((size_t)tex_w * tex_h * 4);
+	if (!Download(tex, tex_w, tex_h, pixels.data()))
+	{
+		Log("screenshot %s: readback failed", path.c_str());
+		return;
+	}
+	SDL_Surface* full = SDL_CreateSurfaceFrom(tex_w, tex_h, SDL_PIXELFORMAT_RGBA32, pixels.data(), tex_w * 4);
+	// RGBX: the back buffer's alpha is not meaningful and must not make the PNG transparent.
+	SDL_Surface* out = src_w > 0 && src_h > 0 ? SDL_CreateSurface(src_w, src_h, SDL_PIXELFORMAT_RGBX32) : nullptr;
+	SDL_Rect crop = {src_x, src_y, src_w, src_h};
+	bool ok = full && out && SDL_BlitSurface(full, &crop, out, nullptr) && SDL_SavePNG(out, path.c_str());
+	Log("screenshot %s: %s", path.c_str(), ok ? "saved" : SDL_GetError());
+	SDL_DestroySurface(out);
+	SDL_DestroySurface(full);
+}
+} // namespace
+
 void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y, int src_w, int src_h)
 {
 	Guard g;
@@ -578,6 +609,8 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 	S.cmds.push_back(c);
 	Flush(false);
 	S.stats.presents++;
+	if (!S.shot_path.empty())
+		SavePresented(tex, tex_w, tex_h, src_x, src_y, src_w, src_h);
 }
 
 namespace
