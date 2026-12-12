@@ -1,0 +1,683 @@
+/* MSVC CRT extensions (narrow strings, numeric conversion, file descriptors, directories,
+ * threads). Declared in compat/include/bw1_crt.h, io.h, direct.h, process.h and malloc.h.
+ * Wide-character functions are in crt_wchar.cpp. */
+
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <math.h>
+#include <malloc/malloc.h>
+#include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "bw1_crt.h"
+#include "direct.h"
+#include "io.h"
+#include "malloc.h"
+#include "process.h"
+
+namespace
+{
+
+inline int ascii_lower(int c)
+{
+	return (c >= 'A' && c <= 'Z') ? c + ('a' - 'A') : c;
+}
+
+inline int ascii_upper(int c)
+{
+	return (c >= 'a' && c <= 'z') ? c - ('a' - 'A') : c;
+}
+
+inline bool is_separator(char c)
+{
+	return c == '\\' || c == '/';
+}
+
+/* Writes value in the given radix. Returns false if radix is outside 2..36. */
+bool format_radix(uint64_t value, bool negative, char* buffer, int radix)
+{
+	if (radix < 2 || radix > 36)
+	{
+		return false;
+	}
+
+	char scratch[70];
+	size_t n = 0;
+	do
+	{
+		unsigned digit = static_cast<unsigned>(value % static_cast<unsigned>(radix));
+		scratch[n++] = static_cast<char>(digit < 10 ? '0' + digit : 'a' + (digit - 10));
+		value /= static_cast<unsigned>(radix);
+	} while (value != 0);
+
+	size_t pos = 0;
+	if (negative)
+	{
+		buffer[pos++] = '-';
+	}
+	while (n > 0)
+	{
+		buffer[pos++] = scratch[--n];
+	}
+	buffer[pos] = '\0';
+	return true;
+}
+
+} // namespace
+
+/* ---------------------------------------------------------------------------------------------
+ * <string.h>
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" int _stricmp(const char* a, const char* b)
+{
+	for (;; ++a, ++b)
+	{
+		int ca = ascii_lower(static_cast<unsigned char>(*a));
+		int cb = ascii_lower(static_cast<unsigned char>(*b));
+		if (ca != cb)
+		{
+			return ca < cb ? -1 : 1;
+		}
+		if (ca == 0)
+		{
+			return 0;
+		}
+	}
+}
+
+extern "C" int _strcmpi(const char* a, const char* b)
+{
+	return _stricmp(a, b);
+}
+
+extern "C" int _strnicmp(const char* a, const char* b, size_t count)
+{
+	for (size_t i = 0; i < count; ++i, ++a, ++b)
+	{
+		int ca = ascii_lower(static_cast<unsigned char>(*a));
+		int cb = ascii_lower(static_cast<unsigned char>(*b));
+		if (ca != cb)
+		{
+			return ca < cb ? -1 : 1;
+		}
+		if (ca == 0)
+		{
+			return 0;
+		}
+	}
+	return 0;
+}
+
+extern "C" int stricmp(const char* a, const char* b)
+{
+	return _stricmp(a, b);
+}
+
+extern "C" int strnicmp(const char* a, const char* b, size_t count)
+{
+	return _strnicmp(a, b, count);
+}
+
+extern "C" int _memicmp(const void* a, const void* b, size_t count)
+{
+	const unsigned char* pa = static_cast<const unsigned char*>(a);
+	const unsigned char* pb = static_cast<const unsigned char*>(b);
+	for (size_t i = 0; i < count; ++i)
+	{
+		int ca = ascii_lower(pa[i]);
+		int cb = ascii_lower(pb[i]);
+		if (ca != cb)
+		{
+			return ca < cb ? -1 : 1;
+		}
+	}
+	return 0;
+}
+
+extern "C" char* _strdup(const char* s)
+{
+	if (s == nullptr)
+	{
+		return nullptr;
+	}
+	size_t len = strlen(s) + 1;
+	char* copy = static_cast<char*>(malloc(len));
+	if (copy != nullptr)
+	{
+		memcpy(copy, s, len);
+	}
+	return copy;
+}
+
+extern "C" char* _strlwr(char* s)
+{
+	for (char* p = s; *p != '\0'; ++p)
+	{
+		*p = static_cast<char>(ascii_lower(static_cast<unsigned char>(*p)));
+	}
+	return s;
+}
+
+extern "C" char* _strupr(char* s)
+{
+	for (char* p = s; *p != '\0'; ++p)
+	{
+		*p = static_cast<char>(ascii_upper(static_cast<unsigned char>(*p)));
+	}
+	return s;
+}
+
+extern "C" char* _strrev(char* s)
+{
+	size_t len = strlen(s);
+	for (size_t i = 0, j = len; i + 1 < j; ++i, --j)
+	{
+		char t = s[i];
+		s[i] = s[j - 1];
+		s[j - 1] = t;
+	}
+	return s;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * <stdlib.h>: numeric conversion and path splitting
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" char* _itoa(int value, char* buffer, int radix)
+{
+	bool negative = value < 0 && radix == 10;
+	uint64_t magnitude = negative ? static_cast<uint64_t>(-static_cast<int64_t>(value))
+	                              : static_cast<uint64_t>(static_cast<uint32_t>(value));
+	if (!format_radix(magnitude, negative, buffer, radix))
+	{
+		errno = EINVAL;
+		return nullptr;
+	}
+	return buffer;
+}
+
+extern "C" char* _ltoa(int32_t value, char* buffer, int radix)
+{
+	bool negative = value < 0 && radix == 10;
+	uint64_t magnitude = negative ? static_cast<uint64_t>(-static_cast<int64_t>(value))
+	                              : static_cast<uint64_t>(static_cast<uint32_t>(value));
+	if (!format_radix(magnitude, negative, buffer, radix))
+	{
+		errno = EINVAL;
+		return nullptr;
+	}
+	return buffer;
+}
+
+extern "C" char* _ultoa(uint32_t value, char* buffer, int radix)
+{
+	if (!format_radix(value, false, buffer, radix))
+	{
+		errno = EINVAL;
+		return nullptr;
+	}
+	return buffer;
+}
+
+extern "C" char* _i64toa(int64_t value, char* buffer, int radix)
+{
+	bool negative = value < 0 && radix == 10;
+	uint64_t magnitude = negative ? static_cast<uint64_t>(0) - static_cast<uint64_t>(value)
+	                              : static_cast<uint64_t>(value);
+	if (!format_radix(magnitude, negative, buffer, radix))
+	{
+		errno = EINVAL;
+		return nullptr;
+	}
+	return buffer;
+}
+
+extern "C" char* _ui64toa(uint64_t value, char* buffer, int radix)
+{
+	if (!format_radix(value, false, buffer, radix))
+	{
+		errno = EINVAL;
+		return nullptr;
+	}
+	return buffer;
+}
+
+extern "C" void _splitpath(const char* path, char* drive, char* dir, char* fname, char* ext)
+{
+	const char* p = path;
+
+	/* Drive: a letter followed by a colon. */
+	size_t drive_len = 0;
+	if (p[0] != '\0' && p[1] == ':')
+	{
+		drive_len = 2;
+	}
+	if (drive != nullptr)
+	{
+		memcpy(drive, p, drive_len);
+		drive[drive_len] = '\0';
+	}
+	p += drive_len;
+
+	/* Directory: everything up to and including the last separator. */
+	const char* last_sep = nullptr;
+	for (const char* q = p; *q != '\0'; ++q)
+	{
+		if (is_separator(*q))
+		{
+			last_sep = q;
+		}
+	}
+	const char* dir_end = last_sep != nullptr ? last_sep + 1 : p;
+	if (dir != nullptr)
+	{
+		size_t n = static_cast<size_t>(dir_end - p);
+		memcpy(dir, p, n);
+		dir[n] = '\0';
+	}
+
+	/* Extension: from the last dot after the directory to the end. */
+	const char* name_start = dir_end;
+	const char* last_dot = nullptr;
+	for (const char* q = name_start; *q != '\0'; ++q)
+	{
+		if (*q == '.')
+		{
+			last_dot = q;
+		}
+	}
+	const char* name_end = last_dot != nullptr ? last_dot : name_start + strlen(name_start);
+
+	if (fname != nullptr)
+	{
+		size_t n = static_cast<size_t>(name_end - name_start);
+		memcpy(fname, name_start, n);
+		fname[n] = '\0';
+	}
+	if (ext != nullptr)
+	{
+		strcpy(ext, name_end);
+	}
+}
+
+extern "C" void _makepath(char* path, const char* drive, const char* dir, const char* fname, const char* ext)
+{
+	char* out = path;
+	if (drive != nullptr && drive[0] != '\0')
+	{
+		*out++ = drive[0];
+		*out++ = ':';
+	}
+	if (dir != nullptr && dir[0] != '\0')
+	{
+		size_t n = strlen(dir);
+		memcpy(out, dir, n);
+		out += n;
+		if (!is_separator(out[-1]))
+		{
+			*out++ = '\\';
+		}
+	}
+	if (fname != nullptr)
+	{
+		size_t n = strlen(fname);
+		memcpy(out, fname, n);
+		out += n;
+	}
+	if (ext != nullptr && ext[0] != '\0')
+	{
+		if (ext[0] != '.')
+		{
+			*out++ = '.';
+		}
+		size_t n = strlen(ext);
+		memcpy(out, ext, n);
+		out += n;
+	}
+	*out = '\0';
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * <stdio.h>: MSVC snprintf reports truncation as -1 instead of the would-be length.
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" int _vsnprintf(char* buffer, size_t count, const char* format, va_list args)
+{
+	int n = vsnprintf(buffer, count, format, args);
+	if (n < 0 || static_cast<size_t>(n) >= count)
+	{
+		return -1;
+	}
+	return n;
+}
+
+extern "C" int _snprintf(char* buffer, size_t count, const char* format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	int n = _vsnprintf(buffer, count, format, args);
+	va_end(args);
+	return n;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * Access checks, floating-point classification and control
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" int _putenv(const char* envstring)
+{
+	/* putenv keeps the pointer, so give it a private copy of the "NAME=value" string. */
+	char* copy = _strdup(envstring);
+	if (copy == nullptr)
+	{
+		errno = ENOMEM;
+		return -1;
+	}
+	return putenv(copy);
+}
+
+extern "C" int _access(const char* path, int mode)
+{
+	return access(path, mode);
+}
+
+extern "C" int _finite(double x)
+{
+	return isfinite(x) ? 1 : 0;
+}
+
+extern "C" int _isnan(double x)
+{
+	return isnan(x) ? 1 : 0;
+}
+
+extern "C" int _isinf(double x)
+{
+	return isinf(x) ? 1 : 0;
+}
+
+extern "C" int32_t _ftol(double x)
+{
+	/* Truncating conversion. Out-of-range values give the x86 "integer indefinite" value. */
+	if (!(x > -2147483649.0 && x < 2147483648.0))
+	{
+		return INT32_MIN;
+	}
+	return static_cast<int32_t>(x);
+}
+
+extern "C" unsigned int _controlfp(unsigned int newValue, unsigned int mask)
+{
+	/* MSVC default control word: 53-bit precision, round to nearest, all exceptions masked.
+	 * arm64 runs with exactly these settings, so the only accepted requests are ones that
+	 * ask for the same state. Anything else would silently change arithmetic, so it stops. */
+	const unsigned int kDefault = 0x0009001F;
+	if (mask != 0 && (newValue & mask) != (kDefault & mask))
+	{
+		fprintf(stderr, "_controlfp: unsupported floating-point control change (new=%08x mask=%08x)\n", newValue, mask);
+		abort();
+	}
+	return kDefault;
+}
+
+extern "C" void _tzset(void)
+{
+	tzset();
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * <io.h>: file descriptors. Descriptors are the POSIX ones. MSVC's text/binary distinction does
+ * not exist here, so _setmode reports binary and accepts the request.
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" int _open(const char* path, int oflag, ...)
+{
+	int flags = 0;
+	switch (oflag & 0x3)
+	{
+		case _O_RDONLY: flags |= O_RDONLY; break;
+		case _O_WRONLY: flags |= O_WRONLY; break;
+		case _O_RDWR: flags |= O_RDWR; break;
+		default: errno = EINVAL; return -1;
+	}
+	if (oflag & _O_APPEND) flags |= O_APPEND;
+	if (oflag & _O_CREAT) flags |= O_CREAT;
+	if (oflag & _O_TRUNC) flags |= O_TRUNC;
+	if (oflag & _O_EXCL) flags |= O_EXCL;
+
+	mode_t mode = 0;
+	if (oflag & _O_CREAT)
+	{
+		va_list args;
+		va_start(args, oflag);
+		mode = static_cast<mode_t>(va_arg(args, int));
+		va_end(args);
+	}
+	return open(path, flags, mode);
+}
+
+extern "C" int _close(int fd)
+{
+	return close(fd);
+}
+
+extern "C" int _read(int fd, void* buffer, unsigned int count)
+{
+	return static_cast<int>(read(fd, buffer, count));
+}
+
+extern "C" int _write(int fd, const void* buffer, unsigned int count)
+{
+	return static_cast<int>(write(fd, buffer, count));
+}
+
+extern "C" int32_t _lseek(int fd, int32_t offset, int origin)
+{
+	return static_cast<int32_t>(lseek(fd, offset, origin));
+}
+
+extern "C" int32_t _filelength(int fd)
+{
+	struct stat st;
+	if (fstat(fd, &st) != 0)
+	{
+		return -1;
+	}
+	return static_cast<int32_t>(st.st_size);
+}
+
+extern "C" int _chmod(const char* path, int mode)
+{
+	return chmod(path, static_cast<mode_t>(mode));
+}
+
+extern "C" int _unlink(const char* path)
+{
+	return unlink(path);
+}
+
+extern "C" int _isatty(int fd)
+{
+	return isatty(fd);
+}
+
+extern "C" int _setmode(int fd, int mode)
+{
+	(void)fd;
+	(void)mode;
+	return _O_BINARY;
+}
+
+extern "C" int _eof(int fd)
+{
+	off_t here = lseek(fd, 0, SEEK_CUR);
+	off_t end = lseek(fd, 0, SEEK_END);
+	if (here < 0 || end < 0)
+	{
+		return -1;
+	}
+	lseek(fd, here, SEEK_SET);
+	return here >= end ? 1 : 0;
+}
+
+extern "C" int _fileno(FILE* stream)
+{
+	return fileno(stream);
+}
+
+extern "C" FILE* _fdopen(int fd, const char* mode)
+{
+	return fdopen(fd, mode);
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * <direct.h>
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" int _mkdir(const char* dirname)
+{
+	return mkdir(dirname, 0777);
+}
+
+extern "C" int _rmdir(const char* dirname)
+{
+	return rmdir(dirname);
+}
+
+extern "C" int _chdir(const char* dirname)
+{
+	return chdir(dirname);
+}
+
+extern "C" char* _getcwd(char* buffer, int maxlen)
+{
+	if (buffer != nullptr)
+	{
+		return getcwd(buffer, static_cast<size_t>(maxlen));
+	}
+	/* Allocating form: MSVC returns a malloc'd copy when the buffer is NULL. */
+	size_t size = maxlen > 0 ? static_cast<size_t>(maxlen) : PATH_MAX;
+	char* out = static_cast<char*>(malloc(size));
+	if (out == nullptr)
+	{
+		errno = ENOMEM;
+		return nullptr;
+	}
+	if (getcwd(out, size) == nullptr)
+	{
+		free(out);
+		return nullptr;
+	}
+	return out;
+}
+
+/* ---------------------------------------------------------------------------------------------
+ * <malloc.h>, <process.h>
+ * ------------------------------------------------------------------------------------------- */
+
+extern "C" size_t _msize(void* memblock)
+{
+	return malloc_size(memblock);
+}
+
+extern "C" int _getpid(void)
+{
+	return static_cast<int>(getpid());
+}
+
+namespace
+{
+
+struct ThreadStart
+{
+	void (*start)(void*);
+	unsigned int (*startEx)(void*);
+	void* arg;
+};
+
+void* thread_trampoline(void* param)
+{
+	ThreadStart* ts = static_cast<ThreadStart*>(param);
+	ThreadStart copy = *ts;
+	free(ts);
+	if (copy.start != nullptr)
+	{
+		copy.start(copy.arg);
+		return nullptr;
+	}
+	return reinterpret_cast<void*>(static_cast<uintptr_t>(copy.startEx(copy.arg)));
+}
+
+uintptr_t spawn(ThreadStart* ts, unsigned int stack_size)
+{
+	pthread_attr_t attr;
+	pthread_attr_init(&attr);
+	if (stack_size != 0)
+	{
+		pthread_attr_setstacksize(&attr, stack_size);
+	}
+	pthread_t thread;
+	int rc = pthread_create(&thread, &attr, thread_trampoline, ts);
+	pthread_attr_destroy(&attr);
+	if (rc != 0)
+	{
+		free(ts);
+		errno = rc;
+		return static_cast<uintptr_t>(-1);
+	}
+	pthread_detach(thread);
+	return reinterpret_cast<uintptr_t>(thread);
+}
+
+} // namespace
+
+extern "C" uintptr_t _beginthread(void (*start_address)(void*), unsigned int stack_size, void* arglist)
+{
+	ThreadStart* ts = static_cast<ThreadStart*>(malloc(sizeof(ThreadStart)));
+	if (ts == nullptr)
+	{
+		return static_cast<uintptr_t>(-1);
+	}
+	ts->start = start_address;
+	ts->startEx = nullptr;
+	ts->arg = arglist;
+	return spawn(ts, stack_size);
+}
+
+extern "C" void _endthread(void)
+{
+	pthread_exit(nullptr);
+}
+
+extern "C" uintptr_t _beginthreadex(void* security, unsigned int stack_size, unsigned int (*start_address)(void*), void* arglist, unsigned int initflag, unsigned int* thrdaddr)
+{
+	(void)security;
+	(void)initflag;
+	ThreadStart* ts = static_cast<ThreadStart*>(malloc(sizeof(ThreadStart)));
+	if (ts == nullptr)
+	{
+		return static_cast<uintptr_t>(-1);
+	}
+	ts->start = nullptr;
+	ts->startEx = start_address;
+	ts->arg = arglist;
+	uintptr_t handle = spawn(ts, stack_size);
+	if (thrdaddr != nullptr)
+	{
+		*thrdaddr = static_cast<unsigned int>(handle);
+	}
+	return handle;
+}
+
+extern "C" void _endthreadex(unsigned int retval)
+{
+	pthread_exit(reinterpret_cast<void*>(static_cast<uintptr_t>(retval)));
+}
