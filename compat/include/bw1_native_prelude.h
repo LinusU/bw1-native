@@ -4,6 +4,16 @@
 #define BW1_NATIVE_PRELUDE_H
 
 #ifdef __cplusplus
+extern "C"
+#else
+extern
+#endif
+    __attribute__((noreturn)) void bw1_unimplemented(const char* function, const char* file, int line, const char* what);
+
+/* For native code paths that are known to be missing: aborts with a diagnostic and backtrace. */
+#define BW1_UNIMPLEMENTED(what) bw1_unimplemented(__func__, __FILE__, __LINE__, what)
+
+#ifdef __cplusplus
 #include <stddef.h>
 #include <stdint.h>
 

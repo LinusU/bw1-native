@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(bw1native LANGUAGES C CXX)
+project(bw1native LANGUAGES C CXX ASM)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -75,3 +75,49 @@ foreach(lib ${BW1_UNIT_LIBS})
   add_library(bw1_${lib} OBJECT ${BW1_UNITS_${lib}})
   target_link_libraries(bw1_${lib} PRIVATE bw1_decomp_flags)
 endforeach()
+
+# --- Native implementations kept in the fork (game logic upstream has not decompiled yet) --------
+file(GLOB_RECURSE BW1_FORK_NATIVE_SOURCES CONFIGURE_DEPENDS ${BW1_DECOMP_DIR}/native/*.cpp ${BW1_DECOMP_DIR}/native/*.c)
+add_library(bw1_fork_native OBJECT ${BW1_FORK_NATIVE_SOURCES})
+target_link_libraries(bw1_fork_native PRIVATE bw1_decomp_flags)
+
+# --- Platform layer --------------------------------------------------------------------------------
+file(GLOB_RECURSE BW1_COMPAT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/compat/src/*.cpp ${CMAKE_SOURCE_DIR}/compat/src/*.c)
+add_library(bw1_compat OBJECT ${BW1_COMPAT_SOURCES})
+target_link_libraries(bw1_compat PRIVATE bw1_decomp_flags)
+target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
+
+set(BW1_DEFAULT_GAME_DIR "" CACHE PATH "Black & White install used when BW1_GAME_DIR is not set")
+add_library(bw1_main OBJECT src/main.cpp)
+target_link_libraries(bw1_main PRIVATE SDL3::SDL3)
+if(BW1_DEFAULT_GAME_DIR)
+  target_compile_definitions(bw1_main PRIVATE BW1_DEFAULT_GAME_DIR="${BW1_DEFAULT_GAME_DIR}")
+endif()
+
+set(BW1_ALL_OBJECTS $<TARGET_OBJECTS:bw1_main> $<TARGET_OBJECTS:bw1_compat> $<TARGET_OBJECTS:bw1_fork_native>)
+foreach(lib ${BW1_UNIT_LIBS})
+  list(APPEND BW1_ALL_OBJECTS $<TARGET_OBJECTS:bw1_${lib}>)
+endforeach()
+set(BW1_LINK_LIBS SDL3::SDL3 ZLIB::ZLIB "-framework CoreFoundation")
+
+# --- Link, stage 1: find what is missing -----------------------------------------------------------
+# The probe links with undefined symbols allowed; whatever it leaves undefined becomes a trap stub.
+add_executable(bw1_probe ${BW1_ALL_OBJECTS})
+target_link_libraries(bw1_probe PRIVATE ${BW1_LINK_LIBS})
+target_link_options(bw1_probe PRIVATE -Wl,-undefined,dynamic_lookup -Wl,-w)
+
+set(BW1_GEN_DIR ${CMAKE_BINARY_DIR}/generated)
+add_custom_command(
+  OUTPUT ${BW1_GEN_DIR}/trap_stubs.S ${BW1_GEN_DIR}/missing.txt
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${BW1_GEN_DIR}
+  COMMAND sh -c "nm -u $<TARGET_FILE:bw1_probe> > ${BW1_GEN_DIR}/undefined.txt"
+  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py ${BW1_GEN_DIR}/undefined.txt
+          --version ${BW1_VERSION} --out-dir ${BW1_GEN_DIR}
+  DEPENDS bw1_probe ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py
+  COMMENT "Generating trap stubs for missing symbols")
+set_source_files_properties(${BW1_GEN_DIR}/trap_stubs.S PROPERTIES GENERATED TRUE LANGUAGE ASM)
+
+# --- Link, stage 2: the game ------------------------------------------------------------------------
+add_executable(bw1 ${BW1_ALL_OBJECTS} ${BW1_GEN_DIR}/trap_stubs.S)
+target_link_libraries(bw1 PRIVATE ${BW1_LINK_LIBS})
+set_target_properties(bw1 PROPERTIES OUTPUT_NAME blackandwhite)
