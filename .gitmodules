@@ -1,0 +1,4 @@
+[submodule "external/bw1-decomp"]
+	path = external/bw1-decomp
+	url = git@github.com:LinusU/bw1-decomp.git
+	branch = native

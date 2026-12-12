@@ -1,0 +1,25 @@
+# Upstream units the native build does not compile. One unit name per line, then the reason.
+# LHDialogLib is an MFC DLL of setup/debug dialogs; the native build replaces its exports.
+Lionhead/LHDialogLib/version_1.0/LHCameraParamsDialog.cpp
+Lionhead/LHDialogLib/version_1.0/LHDialogLib.cpp
+Lionhead/LHDialogLib/version_1.0/LHEditDialog.cpp
+Lionhead/LHDialogLib/version_1.0/LHEditDialogSizable.cpp
+Lionhead/LHDialogLib/version_1.0/LHProgressDialog.cpp
+Lionhead/LHDialogLib/version_1.0/LHSystemSpecDialog.cpp
+Lionhead/LHDialogLib/version_1.0/LHSystemSpecSummaryDialog.cpp
+MFC/dllmodul.cpp
+# zlib 1.1.3 as shipped: the native build links the host's zlib (same API) instead.
+zlib/adler32.c
+zlib/compress.c
+zlib/deflate.c
+zlib/infblock.c
+zlib/infcodes.c
+zlib/inffast.c
+zlib/inflate.c
+zlib/inftrees.c
+zlib/infutil.c
+zlib/trees.c
+zlib/uncompr.c
+zlib/zutil.c
+# MSVC delay-load helper: not applicable natively.
+LHMultiplayer/delayimp/delayhlp.cpp

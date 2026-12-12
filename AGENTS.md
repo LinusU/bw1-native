@@ -1,0 +1,40 @@
+# bw1-native
+
+Native source port of Black & White (BW1W120) built from the reconstructed sources in
+`external/bw1-decomp` (submodule; LinusU/bw1-decomp, branch `native`, rebased onto openblack/bw1-decomp).
+
+## Layout
+
+- `external/bw1-decomp/` — the decompilation. Game logic lives there. Only the `native` branch of the
+  fork is modified, and only for (a) functionally-correct, non-matching implementations of missing
+  game code and (b) minimal portability fixes guarded by `#ifdef BW1_NATIVE` where an upstream file
+  cannot compile natively. Prefer fixing things on this side (compat headers, prelude) over touching
+  upstream files.
+- `compat/include/` — source-compatible replacements for Win32/CRT/DirectX headers. Types keep Win32
+  widths (`DWORD`, `LONG` are 32-bit), handles/pointers are native 64-bit.
+  `bw1_native_prelude.h` is force-included into every decomp unit.
+- `compat/src/` — implementations of those APIs on SDL3 (window, input, audio, files, timing) and
+  SDL GPU (DirectDraw / Direct3D 7).
+- `native/skip-units.txt` — upstream units deliberately not compiled, with reasons.
+- `tools/` — `dump_units.py` (unit list from upstream configure.py), `gen_units_cmake.py`,
+  `census.py` (error summary of a `ninja -k 0` log), trap-stub generator, disassembly helpers.
+
+## Build
+
+```
+python3 -m venv .venv && .venv/bin/pip install pefile capstone
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+ninja -C build -k 0 > build/build.log 2>&1; .venv/bin/python tools/census.py build/build.log
+```
+
+Parallel agents must use their own build directory (`-B build-<name>`); never run ninja in another
+agent's build directory.
+
+## Rules
+
+- Decomp code is compiled with `-fshort-wchar` (wchar_t is UTF-16, as in the game's data) and
+  `-fsigned-char`. Wide-string CRT functions come from compat, not libc.
+- Original x86 `static_assert` layout checks are compiled out (see `compat/include/assert.h`).
+- Preserve on-disk formats. Do not convert `long` wholesale; fix specific width-dependent code.
+- Missing functions must fail loudly (generated trap stubs), never silently succeed.
+- Do not copy Microsoft SDK headers verbatim; write declarations from API documentation.

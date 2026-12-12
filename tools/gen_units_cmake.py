@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""Turn dump_units.py JSON into a CMake fragment listing sources per library.
+
+Units listed in native/skip-units.txt are left out (with the reason in that file).
+"""
+import json, sys
+from pathlib import Path
+
+units_json, skip_file, out = sys.argv[1:4]
+units = json.loads(Path(units_json).read_text())
+skip = {}
+for line in Path(skip_file).read_text().splitlines():
+    line = line.split("#", 1)[0].strip()
+    if line:
+        skip[line] = True
+
+# Defines carrying the original Windows source paths only feed __FILE__-like strings; natively
+# they are set globally to "" instead of escaped per unit.
+DROP = ("SOURCE_DIRECTORY", "RELEASED_HEADERS_DIRECTORY", "BUILD_VERSION", "VERSION_", "NDEBUG", "_DEBUG")
+
+def cm(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+libs = {}
+lines = []
+for u in units:
+    if u["name"] in skip or u["source"] in skip:
+        continue
+    libs.setdefault(u["lib"], []).append(u)
+for lib, us in libs.items():
+    lines.append(f"set(BW1_UNITS_{lib}")
+    lines += [f"  ${{BW1_DECOMP_DIR}}/{u['source']}" for u in us]
+    lines.append(")")
+    for u in us:
+        defs = [d for d in u["defines"] if not d.startswith(DROP)]
+        if defs:
+            lines.append(f"set_source_files_properties(${{BW1_DECOMP_DIR}}/{cm(u['source'])[1:-1]} PROPERTIES COMPILE_DEFINITIONS {cm(';'.join(defs))})")
+lines.append("set(BW1_UNIT_LIBS " + " ".join(libs) + ")")
+Path(out).write_text("\n".join(lines) + "\n")

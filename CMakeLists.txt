@@ -1,0 +1,77 @@
+cmake_minimum_required(VERSION 3.28)
+project(bw1native LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(BW1_DECOMP_DIR ${CMAKE_SOURCE_DIR}/external/bw1-decomp CACHE PATH "bw1-decomp checkout")
+set(BW1_VERSION BW1W120 CACHE STRING "Game version to build")
+option(BW1_SANITIZE "Build with AddressSanitizer and UBSan" OFF)
+
+find_package(SDL3 REQUIRED CONFIG)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+find_package(ZLIB REQUIRED)
+if(EXISTS ${CMAKE_SOURCE_DIR}/.venv/bin/python)
+  set(BW1_PYTHON ${CMAKE_SOURCE_DIR}/.venv/bin/python)
+else()
+  set(BW1_PYTHON ${Python3_EXECUTABLE})
+endif()
+
+# --- Upstream unit list -------------------------------------------------------------------------
+set(BW1_UNITS_JSON ${CMAKE_BINARY_DIR}/units.json)
+set(BW1_UNITS_CMAKE ${CMAKE_BINARY_DIR}/units.cmake)
+execute_process(
+  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/dump_units.py --decomp ${BW1_DECOMP_DIR} --version ${BW1_VERSION} -o ${BW1_UNITS_JSON}
+  COMMAND_ERROR_IS_FATAL ANY)
+execute_process(
+  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_units_cmake.py ${BW1_UNITS_JSON} ${CMAKE_SOURCE_DIR}/native/skip-units.txt ${BW1_UNITS_CMAKE}
+  COMMAND_ERROR_IS_FATAL ANY)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+  ${BW1_DECOMP_DIR}/configure.py ${CMAKE_SOURCE_DIR}/native/skip-units.txt)
+include(${BW1_UNITS_CMAKE})
+
+# --- Upstream headers we take as they are --------------------------------------------------------
+# The decomp's include/ also holds MSVC-only shims (assert.h, stdint.h, uchar.h) that must not
+# shadow the host's, so only the portable parts are exposed, through a generated directory.
+set(BW1_UPSTREAM_INCLUDE ${CMAKE_BINARY_DIR}/upstream-include)
+file(MAKE_DIRECTORY ${BW1_UPSTREAM_INCLUDE})
+foreach(item chlasm re_common.h d3dtypes.h ddraw.h)
+  file(CREATE_LINK ${BW1_DECOMP_DIR}/include/${item} ${BW1_UPSTREAM_INCLUDE}/${item} SYMBOLIC)
+endforeach()
+
+# --- Flags for decompiled code -------------------------------------------------------------------
+add_library(bw1_decomp_flags INTERFACE)
+target_include_directories(bw1_decomp_flags INTERFACE
+  ${CMAKE_SOURCE_DIR}/compat/include
+  ${BW1_UPSTREAM_INCLUDE}
+  ${BW1_DECOMP_DIR}/src)
+target_compile_definitions(bw1_decomp_flags INTERFACE
+  BW1_NATIVE=1
+  BUILD_VERSION=2
+  VERSION_${BW1_VERSION}
+  NDEBUG=1
+  SOURCE_DIRECTORY=\"\"
+  RELEASED_HEADERS_DIRECTORY=\"\")
+target_compile_options(bw1_decomp_flags INTERFACE
+  -fms-extensions
+  -fsigned-char          # MSVC's char is signed; AArch64's is not
+  -fshort-wchar          # wchar_t is UTF-16 in the game's code and data files
+  -fno-strict-aliasing
+  -fwrapv
+  -fno-delete-null-pointer-checks
+  -w
+  -include ${CMAKE_SOURCE_DIR}/compat/include/bw1_native_prelude.h
+  $<$<COMPILE_LANGUAGE:CXX>:-Wno-c++11-narrowing -Wno-register>)
+target_link_libraries(bw1_decomp_flags INTERFACE SDL3::SDL3 ZLIB::ZLIB)
+
+if(BW1_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
+
+foreach(lib ${BW1_UNIT_LIBS})
+  add_library(bw1_${lib} OBJECT ${BW1_UNITS_${lib}})
+  target_link_libraries(bw1_${lib} PRIVATE bw1_decomp_flags)
+endforeach()
