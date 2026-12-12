@@ -62,9 +62,24 @@ frames = re.findall(r"^\d+\s+(\S+)\s+(0x[0-9a-f]+)\s+(.*)$", text, re.M)
 symbolicated = []
 addrs = [f[1] for f in frames if f[0].startswith("blackandwhite")]
 if addrs:
-    # Main executable: compute load address from the first frame's "symbol + offset" is unreliable,
-    # so ask atos with the slide taken from the process image (ASLR off via the linker is simpler).
-    out = subprocess.run(["atos", "-o", str(exe), "-arch", "arm64", *addrs], capture_output=True, text=True).stdout
+    # The process ran with ASLR, so atos needs the load address. Recover the slide from a frame whose
+    # "symbol + offset" names a symbol the executable defines.
+    nm = subprocess.run(["nm", "-U", str(exe)], capture_output=True, text=True).stdout
+    sym_addrs = {}
+    for line in nm.splitlines():
+        parts = line.split()
+        if len(parts) == 3:
+            sym_addrs.setdefault(parts[2], int(parts[0], 16))
+    load = 0x100000000
+    for module, addr, rest in frames:
+        m2 = re.match(r"(\S+) \+ (\d+)$", rest.strip())
+        if module.startswith("blackandwhite") and m2:
+            sym = "_" + m2.group(1)
+            if sym in sym_addrs:
+                load += int(addr, 16) - int(m2.group(2)) - sym_addrs[sym]
+                break
+    out = subprocess.run(["atos", "-o", str(exe), "-arch", "arm64", "-l", hex(load), *addrs],
+                         capture_output=True, text=True).stdout
     symbolicated = out.strip().splitlines()
 
 summary = {"outcome": outcome, "detail": detail, "exit_code": code, "seconds": round(time.time() - start, 1),
