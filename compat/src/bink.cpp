@@ -1,4 +1,7 @@
-// Bink video: not implemented yet. Opening a movie fails, which the game treats as "no movie".
+// Bink video: not implemented yet. Opening a movie fails, which the game treats as "no movie": the fork's
+// LHVideoPlayer finishes a player without a Bink handle at once (BW1_NATIVE paths in LHVideoPlayer.h/.cpp).
+// A future decoder replaces BinkOpen and the calls below; once BinkOpen succeeds those paths are not taken
+// and the game paces movies through BinkWait/BinkDoFrame/BinkCopyToBuffer as on Windows.
 #include <bink/bink.h>
 
 #include <SDL3/SDL_log.h>
