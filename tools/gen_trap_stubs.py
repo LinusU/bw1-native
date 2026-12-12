@@ -110,6 +110,38 @@ def build_index(version, cache):
     return idx
 
 
+# MSVC storage type codes of scalar variables (`?Name@Class@@2HA`, `?Name@@3MA`) and their native size.
+# `long` is 64-bit natively, so J/K widen.
+SCALAR_TYPES = {"C": (1, True), "D": (1, True), "E": (1, False), "_N": (1, False), "F": (2, True), "G": (2, False),
+                "H": (4, True), "I": (4, False), "M": (4, None), "J": (8, True), "K": (8, False), "N": (8, None)}
+
+
+class OriginalImage:
+    def __init__(self, path):
+        import pefile
+        self.pe = pefile.PE(str(path), fast_load=True)
+        self.base = self.pe.OPTIONAL_HEADER.ImageBase
+
+    def scalar(self, orig):
+        name, addr = orig[0], orig[1]
+        m = re.match(r"\?[^@]+@(?:[^@]+@)*@[23](_N|W4[^@]+@@|[C-N])A$", name)
+        if not m:
+            return None
+        code = "H" if m.group(1).startswith("W4") else m.group(1)
+        size, signed = SCALAR_TYPES[code]
+        width = {1: 1, 2: 2, 4: 4, 8: 4}[size] if code not in ("N",) else 8
+        rva = addr - self.base
+        sect = next((x for x in self.pe.sections if x.VirtualAddress <= rva < x.VirtualAddress + x.Misc_VirtualSize), None)
+        if sect is None:
+            return None
+        off = rva - sect.VirtualAddress
+        raw = sect.get_data()[off:off + width] if off + width <= sect.SizeOfRawData else b""
+        raw = raw.ljust(width, b"\0")  # .bss tail
+        if size == 8 and width == 4:
+            raw = int.from_bytes(raw, "little", signed=bool(signed)).to_bytes(8, "little", signed=bool(signed))
+        return raw
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("probe", help="probe executable linked with -undefined dynamic_lookup")
@@ -119,19 +151,23 @@ def main():
     out = Path(a.out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
-    undefined = subprocess.run(["nm", "-u", a.probe], check=True, capture_output=True, text=True).stdout
+    # Only symbols no library provides; the rest are ordinary dylib imports.
+    undefined = subprocess.run(["nm", "-m", "-u", a.probe], check=True, capture_output=True, text=True).stdout
     (out / "undefined.txt").write_text(undefined)
-    syms = sorted({l.strip() for l in undefined.splitlines() if l.strip()})
+    syms = sorted({l.split()[-4] for l in undefined.splitlines() if l.endswith("(dynamically looked up)")})
     syms = [s for s in syms if not s.startswith(SYSTEM_PREFIXES)]
     idx = build_index(a.version, out / "symbol-index.json")
     dm = itanium_demangle(syms)
 
     funcs, datas = [], []
     for s in syms:
-        d = dm.get(s, s)
+        d = dm.get(s, s) if s.startswith("__Z") else s[1:]
         is_data = s.startswith(("__ZTV", "__ZTI", "__ZTS", "__ZGV")) or (s.startswith("__Z") and "(" not in d)
         orig = idx["full"].get(key_of(d)) or idx["short"].get(name_key(d)) or []
         orig = orig[0] if len(orig) == 1 else (orig[0] if orig and all(o[1] == orig[0][1] for o in orig) else None)
+        # Itanium does not mangle namespace-scope variables, so an unmangled name may be data too.
+        if orig and orig[3] == "object":
+            is_data = True
         where = ""
         if orig:
             mod = f" ({orig[4]})" if orig[4] else ""
@@ -152,6 +188,16 @@ def main():
     for i, (s, d, where, _o) in enumerate(funcs):
         asm.append(f'Lf{i}: .asciz "{(d + where).replace(chr(92), chr(92) * 2).replace(chr(34), chr(92) + chr(34))}"')
 
+    # Scalar globals whose defining unit is not compiled yet get their original initial value, so the
+    # game runs on; everything else stays unmapped and traps on first access.
+    image = OriginalImage(DECOMP / "orig" / a.version / "runblack-decrypted.exe")
+    scalars = [(s, d, where, orig, image.scalar(orig)) for s, d, where, orig in datas if orig and orig[4] is None]
+    scalars = [x for x in scalars if x[4] is not None]
+    datas = [x for x in datas if x[0] not in {y[0] for y in scalars}]
+    asm += ["\t.section __DATA,__data"]
+    for s, d, where, orig, value in scalars:
+        asm += [f"\t.globl {s}", "\t.p2align 3", f"{s}:", "\t.byte " + ", ".join(str(b) for b in value)]
+
     asm += ["\t.section __DATA,__bw1_missing", f"\t.p2align {PAGE.bit_length() - 1}", "\t.globl _bw1_missing_data_begin",
             "_bw1_missing_data_begin:"]
     for i, (s, d, where, orig) in enumerate(datas):
@@ -167,11 +213,12 @@ def main():
     (out / "trap_stubs.S").write_text("\n".join(asm) + "\n")
 
     with open(out / "missing.txt", "w") as f:
-        f.write(f"# {len(funcs)} missing functions, {len(datas)} missing data symbols\n")
-        for kind, lst in (("F", funcs), ("D", datas)):
+        f.write(f"# {len(funcs)} missing functions, {len(datas)} missing data symbols, "
+                f"{len(scalars)} scalars initialised from {a.version}\n")
+        for kind, lst in (("F", funcs), ("D", datas), ("S", [x[:4] for x in scalars])):
             for s, d, where, _o in lst:
                 f.write(f"{kind} {d}{where}\n")
-    matched = sum(1 for x in funcs + datas if x[3])
+    matched = sum(1 for x in funcs + datas + scalars if x[3])
     print(f"trap stubs: {len(funcs)} functions, {len(datas)} data ({matched} matched to {a.version} addresses)",
           file=sys.stderr)
 
