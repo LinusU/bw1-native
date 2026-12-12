@@ -4,6 +4,7 @@
 // non-client frame does not exist: AdjustWindowRect is the identity, and the client origin is the origin
 // of the virtual screen (ClientToScreen(0,0) == (0,0)), which keeps DirectDraw's windowed "primary surface"
 // the same size as the window.
+#include "headless.h"
 #include "user32_internal.h"
 
 #include <memory>
@@ -68,8 +69,7 @@ void ApplyStyle(Window* window)
 {
 	if (!window->sdl)
 		return;
-	SDL_SetWindowBordered(window->sdl, !(window->style & WS_POPUP));
-	SDL_SetWindowAlwaysOnTop(window->sdl, (window->exStyle & WS_EX_TOPMOST) != 0);
+	// The window stays an ordinary decorated, non-topmost window whatever style the game asks for.
 }
 
 // Gives the SDL window a new client size, as SetWindowPos would, and tells the window about it.
@@ -82,11 +82,6 @@ void Resize(Window* window, int width, int height)
 		SDL_SetWindowSize(window->sdl, width, height);
 		SDL_SyncWindow(window->sdl);
 		SDL_GetWindowSize(window->sdl, &width, &height); // the window system may have clamped it
-		if (window->style & WS_POPUP)
-		{
-			SDL_Rect bounds = DisplayBounds();
-			SDL_SetWindowPosition(window->sdl, bounds.x, bounds.y);
-		}
 	}
 	window->width = width;
 	window->height = height;
@@ -235,9 +230,7 @@ HWND WINAPI CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindow
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, window->width);
 	SDL_SetNumberProperty(props, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, window->height);
 	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_HIDDEN_BOOLEAN, true);
-	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, false);
-	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_BORDERLESS_BOOLEAN, (dwStyle & WS_POPUP) != 0);
-	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_ALWAYS_ON_TOP_BOOLEAN, (dwExStyle & WS_EX_TOPMOST) != 0);
+	SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
 	window->sdl = SDL_CreateWindowWithProperties(props);
 	SDL_DestroyProperties(props);
 	if (!window->sdl)
@@ -246,11 +239,8 @@ HWND WINAPI CreateWindowExA(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindow
 		return nullptr;
 	}
 	SDL_StartTextInput(window->sdl);
-	if (window->style & WS_POPUP)
-	{
-		SDL_Rect bounds = DisplayBounds();
-		SDL_SetWindowPosition(window->sdl, bounds.x, bounds.y);
-	}
+	if (bw1::WantFullscreen())
+		SDL_SetWindowFullscreen(window->sdl, true);
 
 	HWND hwnd = ToHandle(AddVirtualWindow(std::move(window)));
 	CREATESTRUCTA create = {};
@@ -399,13 +389,6 @@ BOOL WINAPI SetWindowPos(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, 
 	}
 	if (!(uFlags & SWP_NOSIZE))
 		Resize(window, cx, cy);
-	if (window->sdl && !(uFlags & SWP_NOZORDER))
-	{
-		if (hWndInsertAfter == HWND_TOPMOST)
-			SDL_SetWindowAlwaysOnTop(window->sdl, true);
-		else if (hWndInsertAfter == HWND_NOTOPMOST)
-			SDL_SetWindowAlwaysOnTop(window->sdl, false);
-	}
 	if (uFlags & SWP_SHOWWINDOW)
 		ShowWindow(hWnd, SW_SHOW);
 	if (uFlags & SWP_HIDEWINDOW)
