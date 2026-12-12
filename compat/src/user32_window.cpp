@@ -77,11 +77,12 @@ void Resize(Window* window, int width, int height)
 {
 	if (width == window->width && height == window->height)
 		return;
-	if (window->sdl)
+	// The client area is the game's render resolution and stays what the game asked for, whatever size the
+	// window system gives the window (the user may resize it, or take it fullscreen).
+	if (window->sdl && !(SDL_GetWindowFlags(window->sdl) & SDL_WINDOW_FULLSCREEN))
 	{
 		SDL_SetWindowSize(window->sdl, width, height);
 		SDL_SyncWindow(window->sdl);
-		SDL_GetWindowSize(window->sdl, &width, &height); // the window system may have clamped it
 	}
 	window->width = width;
 	window->height = height;

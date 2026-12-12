@@ -286,12 +286,9 @@ void HandleWindowEvent(Window* window, const SDL_Event& event)
 		Post(hwnd, WM_KILLFOCUS, 0, 0);
 		break;
 	case SDL_EVENT_WINDOW_RESIZED:
-		if (event.window.data1 != window->width || event.window.data2 != window->height)
-		{
-			window->width = event.window.data1;
-			window->height = event.window.data2;
-			Post(hwnd, WM_SIZE, SIZE_RESTORED, PointParam(window->width, window->height));
-		}
+		// The client area stays the size the game chose; the presented image is scaled to the window instead
+		// (see gpu::CmdPresent), so the game never learns that the user resized or fullscreened the window.
+		window->needsPaint = true;
 		break;
 	case SDL_EVENT_WINDOW_MINIMIZED:
 		if (bw1::Headless())
