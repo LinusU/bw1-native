@@ -112,4 +112,7 @@ WINOLEAPI CoCreateInstance(REFCLSID rclsid, LPUNKNOWN pUnkOuter, DWORD dwClsCont
 WINOLEAPI_(LPVOID) CoTaskMemAlloc(SIZE_T cb);
 WINOLEAPI_(void) CoTaskMemFree(LPVOID pv);
 
+struct _FILETIME;
+WINOLEAPI_(BOOL) CoFileTimeToDosDateTime(const struct _FILETIME* file_time, WORD* dos_date, WORD* dos_time);
+
 #endif /* BW1_COMPAT_OBJBASE_H */

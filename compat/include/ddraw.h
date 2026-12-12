@@ -7,6 +7,7 @@
 #ifndef BW1_COMPAT_DDRAW_H
 #define BW1_COMPAT_DDRAW_H
 
+#include "windows.h" /* the SDK header expects windows.h first */
 #include "objbase.h" /* pulls in <string.h> before the base GUID operators */
 #include "wingdi_compat.h" /* PALETTEENTRY, RGNDATA */
 

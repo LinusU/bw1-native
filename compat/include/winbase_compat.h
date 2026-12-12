@@ -711,4 +711,127 @@ BW1_EXTERN_C_END
 #define RegEnumValue RegEnumValueA
 #define RegQueryInfoKey RegQueryInfoKeyA
 
+#define SEM_FAILCRITICALERRORS 0x0001
+UINT WINAPI SetErrorMode(UINT uMode);
+#define HINSTANCE_ERROR 32
+
+WINBASEAPI BOOL WINAPI GetVolumeInformationA(LPCSTR lpRootPathName, LPSTR lpVolumeNameBuffer, DWORD nVolumeNameSize,
+                                             LPDWORD lpVolumeSerialNumber, LPDWORD lpMaximumComponentLength,
+                                             LPDWORD lpFileSystemFlags, LPSTR lpFileSystemNameBuffer,
+                                             DWORD nFileSystemNameSize);
+WINBASEAPI BOOL WINAPI GetUserNameW(LPWSTR lpBuffer, LPDWORD pcbBuffer);
+
+/* ---- Interlocked operations. The decomp passes both int and long (64-bit here) storage. ---- */
+#ifdef __cplusplus
+template<class T> inline T InterlockedIncrement(volatile T* addend) { return __atomic_add_fetch(addend, (T)1, __ATOMIC_SEQ_CST); }
+template<class T> inline T InterlockedDecrement(volatile T* addend) { return __atomic_sub_fetch(addend, (T)1, __ATOMIC_SEQ_CST); }
+template<class T, class V> inline T InterlockedExchange(volatile T* target, V value)
+{
+	return __atomic_exchange_n(target, (T)value, __ATOMIC_SEQ_CST);
+}
+template<class T> inline T InterlockedCompareExchange(volatile T* destination, T exchange, T comparand)
+{
+	T expected = comparand;
+	__atomic_compare_exchange_n(destination, &expected, exchange, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
+	return expected;
+}
+#endif
+
+/* ---- File information ---- */
+typedef struct _BY_HANDLE_FILE_INFORMATION
+{
+	DWORD    dwFileAttributes;
+	FILETIME ftCreationTime;
+	FILETIME ftLastAccessTime;
+	FILETIME ftLastWriteTime;
+	DWORD    dwVolumeSerialNumber;
+	DWORD    nFileSizeHigh;
+	DWORD    nFileSizeLow;
+	DWORD    nNumberOfLinks;
+	DWORD    nFileIndexHigh;
+	DWORD    nFileIndexLow;
+} BY_HANDLE_FILE_INFORMATION, *PBY_HANDLE_FILE_INFORMATION, *LPBY_HANDLE_FILE_INFORMATION;
+
+WINBASEAPI BOOL WINAPI GetFileInformationByHandle(HANDLE hFile, LPBY_HANDLE_FILE_INFORMATION lpFileInformation);
+
+BW1_EXTERN_C void _sleep(DWORD milliseconds);
+
+/* ---- Width adapters (C++ only) ----
+ * The game passes unsigned long* (64-bit on this target) where the Win32 API takes LPDWORD. Each
+ * adapter takes any integer pointer for those out-parameters, calls the real function through a
+ * DWORD temporary and copies the result back. DWORD itself stays 32-bit. */
+#ifdef __cplusplus
+template<class T> inline BOOL ReadFile(HANDLE hFile, LPVOID lpBuffer, DWORD nNumberOfBytesToRead, T* lpNumberOfBytesRead,
+                                       LPOVERLAPPED lpOverlapped)
+{
+	DWORD bytes = 0;
+	BOOL  result = ReadFile(hFile, lpBuffer, nNumberOfBytesToRead, &bytes, lpOverlapped);
+	if (lpNumberOfBytesRead != NULL)
+		*lpNumberOfBytesRead = (T)bytes;
+	return result;
+}
+
+template<class T> inline BOOL WriteFile(HANDLE hFile, const VOID* lpBuffer, DWORD nNumberOfBytesToWrite,
+                                        T* lpNumberOfBytesWritten, LPOVERLAPPED lpOverlapped)
+{
+	DWORD bytes = 0;
+	BOOL  result = WriteFile(hFile, lpBuffer, nNumberOfBytesToWrite, &bytes, lpOverlapped);
+	if (lpNumberOfBytesWritten != NULL)
+		*lpNumberOfBytesWritten = (T)bytes;
+	return result;
+}
+
+template<class A, class B, class C, class D>
+inline BOOL GetDiskFreeSpaceA(LPCSTR lpRootPathName, A* lpSectorsPerCluster, B* lpBytesPerSector,
+                              C* lpNumberOfFreeClusters, D* lpTotalNumberOfClusters)
+{
+	DWORD sectors = 0, bytes = 0, free_clusters = 0, total_clusters = 0;
+	BOOL  result = GetDiskFreeSpaceA(lpRootPathName, &sectors, &bytes, &free_clusters, &total_clusters);
+	if (lpSectorsPerCluster != NULL)
+		*lpSectorsPerCluster = (A)sectors;
+	if (lpBytesPerSector != NULL)
+		*lpBytesPerSector = (B)bytes;
+	if (lpNumberOfFreeClusters != NULL)
+		*lpNumberOfFreeClusters = (C)free_clusters;
+	if (lpTotalNumberOfClusters != NULL)
+		*lpTotalNumberOfClusters = (D)total_clusters;
+	return result;
+}
+
+template<class T> inline BOOL GetUserNameA(LPSTR lpBuffer, T* pcbBuffer)
+{
+	DWORD size = (pcbBuffer != NULL) ? (DWORD)*pcbBuffer : 0;
+	BOOL  result = GetUserNameA(lpBuffer, &size);
+	if (pcbBuffer != NULL)
+		*pcbBuffer = (T)size;
+	return result;
+}
+
+template<class T> inline BOOL GetUserNameW(LPWSTR lpBuffer, T* pcbBuffer)
+{
+	DWORD size = (pcbBuffer != NULL) ? (DWORD)*pcbBuffer : 0;
+	BOOL  result = GetUserNameW(lpBuffer, &size);
+	if (pcbBuffer != NULL)
+		*pcbBuffer = (T)size;
+	return result;
+}
+
+template<class A, class C, class D>
+inline LONG RegEnumValueA(HKEY hKey, DWORD dwIndex, LPSTR lpValueName, A* lpcchValueName, LPDWORD lpReserved, C* lpType,
+                          LPBYTE lpData, D* lpcbData)
+{
+	DWORD name_size = (lpcchValueName != NULL) ? (DWORD)*lpcchValueName : 0;
+	DWORD type = (lpType != NULL) ? (DWORD)*lpType : 0;
+	DWORD data_size = (lpcbData != NULL) ? (DWORD)*lpcbData : 0;
+	LONG  result = RegEnumValueA(hKey, dwIndex, lpValueName, &name_size, lpReserved, &type, lpData, &data_size);
+	if (lpcchValueName != NULL)
+		*lpcchValueName = (A)name_size;
+	if (lpType != NULL)
+		*lpType = (C)type;
+	if (lpcbData != NULL)
+		*lpcbData = (D)data_size;
+	return result;
+}
+#endif
+
 #endif /* BW1_COMPAT_WINBASE_COMPAT_H */

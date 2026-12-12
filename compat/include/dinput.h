@@ -391,6 +391,13 @@ typedef LPDIENUMDEVICEOBJECTSCALLBACKA LPDIENUMDEVICEOBJECTSCALLBACK;
 /* --- Creation entry points ----------------------------------------------------------------------- */
 
 BW1_EXTERN_C HRESULT WINAPI DirectInputCreateA(HINSTANCE hinst, DWORD dwVersion, LPVOID* ppDI, LPUNKNOWN punkOuter);
+#ifdef __cplusplus
+/* Typed out-parameter: IDirectInputA** converts to the void** the API hands back. */
+template<class T> inline HRESULT DirectInputCreateA(HINSTANCE hinst, DWORD dwVersion, T** ppDI, LPUNKNOWN punkOuter)
+{
+	return DirectInputCreateA(hinst, dwVersion, (LPVOID*)ppDI, punkOuter);
+}
+#endif
 BW1_EXTERN_C HRESULT WINAPI DirectInputCreateW(HINSTANCE hinst, DWORD dwVersion, LPVOID* ppDI, LPUNKNOWN punkOuter);
 #ifdef UNICODE
 #define DirectInputCreate DirectInputCreateW
@@ -865,5 +872,18 @@ DECLARE_INTERFACE_(IDirectInputEffect, IUnknown)
 #define DIK_RIGHTARROW DIK_RIGHT
 #define DIK_DOWNARROW DIK_DOWN
 #define DIK_PGDN DIK_NEXT
+
+
+/* DIERR codes the decomp references beyond those above. Values are local to this port. */
+#define DIERR_DEVICEFULL MAKE_HRESULT(1, 0x878, 0x0100)
+#define DIERR_HASEFFECTS MAKE_HRESULT(1, 0x878, 0x0101)
+#define DIERR_INSUFFICIENTPRIVS MAKE_HRESULT(1, 0x878, 0x0102)
+#define DIERR_MOREDATA MAKE_HRESULT(1, 0x878, 0x0103)
+#define DIERR_NOTDOWNLOADED MAKE_HRESULT(1, 0x878, 0x0104)
+#define DIERR_NOTEXCLUSIVEACQUIRED MAKE_HRESULT(1, 0x878, 0x0105)
+#define DIERR_OBJECTNOTFOUND MAKE_HRESULT(1, 0x878, 0x0106)
+#define DIERR_READONLY MAKE_HRESULT(1, 0x878, 0x0107)
+#define DIERR_REPORTFULL MAKE_HRESULT(1, 0x878, 0x0108)
+#define DIERR_UNPLUGGED MAKE_HRESULT(1, 0x878, 0x0109)
 
 #endif /* BW1_COMPAT_DINPUT_H */

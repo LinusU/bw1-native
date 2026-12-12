@@ -1,0 +1,54 @@
+/* Standard <memory> plus MSVC's std::auto_ptr (removed from the C++17 library). Shadows the system
+ * header on the include path, so plain <memory> gets the same extension. */
+#ifndef BW1_COMPAT_MEMORY_STD_H
+#define BW1_COMPAT_MEMORY_STD_H
+
+#include_next <memory>
+
+#ifdef __cplusplus
+namespace std {
+
+template<class T> class auto_ptr
+{
+public:
+	typedef T element_type;
+
+	explicit auto_ptr(T* p = nullptr) noexcept : owned(p) {}
+	auto_ptr(auto_ptr& other) noexcept : owned(other.release()) {}
+	template<class U> auto_ptr(auto_ptr<U>& other) noexcept : owned(other.release()) {}
+	auto_ptr& operator=(auto_ptr& other) noexcept
+	{
+		reset(other.release());
+		return *this;
+	}
+	template<class U> auto_ptr& operator=(auto_ptr<U>& other) noexcept
+	{
+		reset(other.release());
+		return *this;
+	}
+	~auto_ptr() { delete owned; }
+
+	T& operator*() const noexcept { return *owned; }
+	T* operator->() const noexcept { return owned; }
+	T* get() const noexcept { return owned; }
+	T* release() noexcept
+	{
+		T* p = owned;
+		owned = nullptr;
+		return p;
+	}
+	void reset(T* p = nullptr) noexcept
+	{
+		if (owned != p)
+			delete owned;
+		owned = p;
+	}
+
+private:
+	T* owned;
+};
+
+} /* namespace std */
+#endif
+
+#endif /* BW1_COMPAT_MEMORY_STD_H */

@@ -43,7 +43,22 @@ void BinkGetSummary(HBINK bink, BINKSUMMARY* summary);
 void BinkService(HBINK bink);
 int32_t BinkSetSoundOnOff(HBINK bink, int32_t on);
 int32_t BinkSoundUseDirectSound(void* direct_sound);
-void BinkGetRealtime(HBINK bink, void* realtime, uint32_t frames);
+typedef struct BINKREALTIME
+{
+	uint32_t FrameNum;
+	uint32_t FramesTime;
+	uint32_t ReadBufferSize;
+	uint32_t FramesVideoDecompTime;
+	uint32_t FramesAudioDecompTime;
+	uint32_t FramesReadTime;
+	uint32_t FramesThreadReadTime;
+	uint32_t FramesIdleReadTime;
+	uint32_t FramesBlitTime;
+	uint32_t ReadBufferUsed;
+	uint32_t FramesDataRate;
+} BINKREALTIME;
+
+void BinkGetRealtime(HBINK bink, BINKREALTIME* realtime, uint32_t frames);
 
 #ifdef __cplusplus
 }

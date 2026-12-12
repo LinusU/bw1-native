@@ -51,6 +51,13 @@ inline void operator delete[](void* p, const char*, uint32_t) noexcept { ::opera
 #include <vector>
 #define char16_t wchar_t
 
+/* MSVC 6's <algorithm> implements std::min/max as std::_cpp_min/_cpp_max. */
+namespace std
+{
+template<class T> inline const T& _cpp_min(const T& a, const T& b) { return b < a ? b : a; }
+template<class T> inline const T& _cpp_max(const T& a, const T& b) { return a < b ? b : a; }
+} // namespace std
+
 /* MSVC 6 accepts `DECLARE_LH_LIST_HEAD(EarthQuake);` with nothing defining it, as an implicit-int
  * function declaration that nothing uses. */
 #define DECLARE_LH_LIST_HEAD(type)

@@ -19,4 +19,4 @@ extern "C" void BinkGetSummary(HBINK, BINKSUMMARY* summary) { *summary = {}; }
 extern "C" void BinkService(HBINK) {}
 extern "C" int32_t BinkSetSoundOnOff(HBINK, int32_t) { return 0; }
 extern "C" int32_t BinkSoundUseDirectSound(void*) { return 1; }
-extern "C" void BinkGetRealtime(HBINK, void*, uint32_t) {}
+extern "C" void BinkGetRealtime(HBINK, BINKREALTIME*, uint32_t) {}

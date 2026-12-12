@@ -2685,6 +2685,15 @@ BW1_EXTERN_C_END
 #define MessageBoxEx MessageBoxExA
 #define MessageBoxIndirect MessageBoxIndirectA
 #define DialogBoxParam DialogBoxParamA
+#ifdef __cplusplus
+/* The decomp's dialog procedures return BOOL (int), which is what a 32-bit INT_PTR procedure was.
+ * Accept that signature and pass it to the DLGPROC entry point. */
+inline INT_PTR DialogBoxParamA(HINSTANCE hInstance, LPCSTR lpTemplateName, HWND hWndParent,
+                               BOOL(*lpDialogFunc)(HWND, UINT, WPARAM, LPARAM), LPARAM dwInitParam)
+{
+	return DialogBoxParamA(hInstance, lpTemplateName, hWndParent, (DLGPROC)lpDialogFunc, dwInitParam);
+}
+#endif
 #define DialogBoxIndirectParam DialogBoxIndirectParamA
 #define DialogBox(hInstance, lpTemplate, hWndParent, lpDialogFunc) \
 	DialogBoxParamA(hInstance, lpTemplate, hWndParent, lpDialogFunc, 0)

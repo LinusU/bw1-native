@@ -17,6 +17,7 @@
 #include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/tcp.h>
+
 #include <unistd.h>
 
 typedef int SOCKET;
@@ -154,5 +155,54 @@ DWORD WINAPI WSAWaitForMultipleEvents(DWORD cEvents, const WSAEVENT* lphEvents, 
 int WINAPI WSAEnumNetworkEvents(SOCKET s, WSAEVENT hEventObject, LPWSANETWORKEVENTS lpNetworkEvents);
 
 BW1_EXTERN_C_END
+
+#ifdef __cplusplus
+/* Winsock takes int* length parameters; the POSIX calls take socklen_t*. These adapters keep the
+ * Winsock signatures the decomp is written against and convert through a socklen_t temporary. */
+inline SOCKET accept(SOCKET s, struct sockaddr* addr, int* addrlen)
+{
+	socklen_t length = (addrlen != NULL) ? (socklen_t)*addrlen : 0;
+	SOCKET    result = ::accept(s, addr, (addrlen != NULL) ? &length : NULL);
+	if (addrlen != NULL)
+		*addrlen = (int)length;
+	return result;
+}
+
+inline int getsockname(SOCKET s, struct sockaddr* name, int* namelen)
+{
+	socklen_t length = (namelen != NULL) ? (socklen_t)*namelen : 0;
+	int       result = ::getsockname(s, name, (namelen != NULL) ? &length : NULL);
+	if (namelen != NULL)
+		*namelen = (int)length;
+	return result;
+}
+
+inline int getpeername(SOCKET s, struct sockaddr* name, int* namelen)
+{
+	socklen_t length = (namelen != NULL) ? (socklen_t)*namelen : 0;
+	int       result = ::getpeername(s, name, (namelen != NULL) ? &length : NULL);
+	if (namelen != NULL)
+		*namelen = (int)length;
+	return result;
+}
+
+inline int getsockopt(SOCKET s, int level, int optname, void* optval, int* optlen)
+{
+	socklen_t length = (optlen != NULL) ? (socklen_t)*optlen : 0;
+	int       result = ::getsockopt(s, level, optname, optval, (optlen != NULL) ? &length : NULL);
+	if (optlen != NULL)
+		*optlen = (int)length;
+	return result;
+}
+
+inline int recvfrom(SOCKET s, void* buf, int len, int flags, struct sockaddr* from, int* fromlen)
+{
+	socklen_t length = (fromlen != NULL) ? (socklen_t)*fromlen : 0;
+	int       result = (int)::recvfrom(s, buf, (size_t)len, flags, from, (fromlen != NULL) ? &length : NULL);
+	if (fromlen != NULL)
+		*fromlen = (int)length;
+	return result;
+}
+#endif
 
 #endif /* BW1_COMPAT_WINSOCK2_H */

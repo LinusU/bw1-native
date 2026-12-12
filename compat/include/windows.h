@@ -21,5 +21,10 @@
 #include "wingdi_compat.h"
 #include "objbase.h"
 #include "mmsystem.h"
+#include "commdlg.h"
+
+#ifndef INADDR_ANY
+#define INADDR_ANY ((unsigned long)0x00000000)
+#endif
 
 #endif /* BW1_COMPAT_WINDOWS_H */

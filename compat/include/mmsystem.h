@@ -27,7 +27,7 @@ typedef UINT MCIERROR;
 typedef CHAR* HPSTR;
 typedef const CHAR* HPCSTR;
 typedef WORD* HPWORD;
-typedef void(CALLBACK* LPTIMECALLBACK)(UINT uTimerID, UINT uMsg, DWORD_PTR dwUser, DWORD_PTR dw1, DWORD_PTR dw2);
+typedef void(CALLBACK* LPTIMECALLBACK)(UINT uTimerID, UINT uMsg, DWORD dwUser, DWORD dw1, DWORD dw2);
 typedef void(CALLBACK* WAVECALLBACK)(HWAVEOUT hwo, UINT uMsg, DWORD_PTR dwInstance, DWORD_PTR dwParam1,
 	DWORD_PTR dwParam2);
 typedef void(CALLBACK* MIDICALLBACK)(HMIDIOUT hmo, UINT uMsg, DWORD_PTR dwInstance, DWORD_PTR dwParam1,
@@ -605,10 +605,30 @@ typedef struct joycapsA_tag
 typedef JOYCAPSA JOYCAPS, *PJOYCAPS, *NPJOYCAPS, *LPJOYCAPS;
 
 /* MMIO */
+#ifndef mmioFOURCC
+#define mmioFOURCC(ch0, ch1, ch2, ch3) \
+	((DWORD)(BYTE)(ch0) | ((DWORD)(BYTE)(ch1) << 8) | ((DWORD)(BYTE)(ch2) << 16) | ((DWORD)(BYTE)(ch3) << 24))
+#endif
+#define FOURCC_MEM mmioFOURCC('M', 'E', 'M', ' ')
+
+#define MCI_FORMAT_TMSF 1
+#define MCI_MAKE_TMSF(t, m, s, f) \
+	((DWORD)(((BYTE)(t)) | ((DWORD)(BYTE)(m) << 8) | ((DWORD)(BYTE)(s) << 16) | ((DWORD)(BYTE)(f) << 24)))
+#define MCI_MSF_MINUTE(msf) ((BYTE)(msf))
+#define MCI_MSF_SECOND(msf) ((BYTE)(((WORD)(msf)) >> 8))
+#define MCI_MSF_FRAME(msf) ((BYTE)((msf) >> 16))
+#define MIXERLINE_COMPONENTTYPE_SRC_COMPACTDISC 0x00001005
+#define MCI_SET 0x0803
+#define MCI_SET_TIME_FORMAT 0x00000400L
+
+#define WIM_OPEN 0x3BE
+#define WIM_CLOSE 0x3BF
+#define WIM_DATA 0x3C0
+
 typedef struct mmioinfo_tag
 {
 	DWORD dwFlags;
-	FOURCC fccIOFOURCC;
+	FOURCC fccIOProc;
 	LPVOID pIOProc;
 	UINT wErrorRet;
 	HANDLE hTask;
@@ -676,6 +696,12 @@ typedef struct tagMCI_OPEN_PARMSA
 	LPCSTR lpstrAlias;
 } MCI_OPEN_PARMSA, *PMCI_OPEN_PARMSA, *LPMCI_OPEN_PARMSA;
 typedef MCI_OPEN_PARMSA MCI_OPEN_PARMS;
+typedef struct tagMCI_SET_PARMS
+{
+	DWORD_PTR dwCallback;
+	DWORD dwTimeFormat;
+	DWORD dwAudio;
+} MCI_SET_PARMS, *PMCI_SET_PARMS, *LPMCI_SET_PARMS;
 typedef struct tagMCI_GENERIC_PARMS
 {
 	DWORD_PTR dwCallback;

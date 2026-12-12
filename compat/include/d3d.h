@@ -213,6 +213,20 @@ DECLARE_INTERFACE_(IDirect3DDevice7, IUnknown)
 	}
 	STDMETHOD(SetTextureStageState)(THIS_ DWORD dwStage, D3DTEXTURESTAGESTATETYPE d3dTexStageStateType, DWORD dwState) PURE;
 	STDMETHOD(ValidateDevice)(THIS_ LPDWORD lpdwPasses) PURE;
+	HRESULT ValidateDevice(unsigned long* passes)
+	{
+		DWORD value = 0;
+		HRESULT result = ValidateDevice(&value);
+		*passes = value;
+		return result;
+	}
+	HRESULT EndStateBlock(unsigned long* handle)
+	{
+		DWORD value = 0;
+		HRESULT result = EndStateBlock(&value);
+		*handle = value;
+		return result;
+	}
 	STDMETHOD(ApplyStateBlock)(THIS_ DWORD dwBlockHandle) PURE;
 	STDMETHOD(CaptureStateBlock)(THIS_ DWORD dwBlockHandle) PURE;
 	STDMETHOD(DeleteStateBlock)(THIS_ DWORD dwBlockHandle) PURE;
