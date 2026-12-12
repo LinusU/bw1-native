@@ -8,7 +8,7 @@
 extern "C" {
 #endif
 
-HRESULT DirectXSetupGetVersion(DWORD* version, DWORD* revision);
+BOOL DirectXSetupGetVersion(DWORD* version, DWORD* revision);
 
 #ifdef __cplusplus
 }
