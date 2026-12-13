@@ -41,6 +41,8 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "immortal.h"
+
 #ifndef ERROR_KEY_DELETED
 #define ERROR_KEY_DELETED 1018L
 #endif
@@ -82,7 +84,8 @@ struct Handle
 	std::shared_ptr<Node> node;
 };
 
-std::mutex                   g_mutex;
+bw1::Immortal<std::mutex>    g_mutexStorage; // immortal, see immortal.h
+std::mutex&                  g_mutex = g_mutexStorage.get();
 std::set<uintptr_t>          g_handles;
 std::shared_ptr<Node>        g_roots[2]; // [0] HKEY_CURRENT_USER, [1] HKEY_LOCAL_MACHINE
 bool                         g_loaded = false;

@@ -14,7 +14,8 @@ namespace bw1::user32
 
 namespace
 {
-std::mutex g_lock;
+Immortal<std::mutex> g_lockStorage; // immortal, see immortal.h
+std::mutex& g_lock = g_lockStorage.get();
 std::map<HWND, std::unique_ptr<Window>> g_windows;
 std::vector<std::unique_ptr<WindowClass>> g_classes;
 bool g_sdlReady = false;

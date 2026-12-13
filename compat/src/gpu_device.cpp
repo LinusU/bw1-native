@@ -2,6 +2,7 @@
 #include "headless.h"
 #include "gpu.h"
 
+#include "immortal.h"
 #include "platform.h"
 
 #include <SDL3/SDL.h>
@@ -34,7 +35,8 @@ namespace bw1::gpu
 namespace
 {
 
-std::recursive_mutex g_mutex;
+Immortal<std::recursive_mutex> g_mutexStorage; // immortal, see immortal.h
+std::recursive_mutex& g_mutex = g_mutexStorage.get();
 
 const SDL_GPUTextureFormat kColorFormat = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 const SDL_GPUTextureFormat kDepthFormat = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
@@ -384,7 +386,9 @@ Guard::~Guard() { g_mutex.unlock(); }
 bool IsInitialized() { return S.ok; }
 SDL_GPUDevice* Device() { return S.device; }
 Stats& GetStats() { return S.stats; }
-static std::mutex g_present_mutex; // the UI thread reads the mapping while a render thread presents
+static Immortal<std::mutex> g_present_mutexStorage; // immortal, see immortal.h
+static std::mutex& g_present_mutex = g_present_mutexStorage.get();
+// (the UI thread reads the mapping while a render thread presents)
 PresentInfo LastPresent()
 {
 	std::lock_guard<std::mutex> lock(g_present_mutex);

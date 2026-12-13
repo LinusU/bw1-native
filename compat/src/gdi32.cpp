@@ -32,7 +32,8 @@ struct DcState
 	int backgroundMode = OPAQUE;
 };
 
-std::mutex g_lock;
+Immortal<std::mutex> g_lockStorage; // immortal, see immortal.h
+std::mutex& g_lock = g_lockStorage.get();
 std::set<GdiObject*> g_objects;
 // Device contexts made by CreateCompatibleDC, plus the foreign ones (DirectDraw's) SelectObject and the
 // Set* calls meet; all just remember what was selected.

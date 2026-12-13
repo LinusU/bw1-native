@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 
+#include "immortal.h"
 #include "kernel_object.h"
 
 namespace bw1
@@ -13,8 +14,11 @@ namespace bw1
 namespace
 {
 
-std::mutex g_kernelMutex;
-std::condition_variable g_kernelCondition;
+// Immortal: the game's threads are still waiting on these when exit() runs static destructors.
+Immortal<std::mutex> g_kernelMutexStorage;
+Immortal<std::condition_variable> g_kernelConditionStorage;
+std::mutex& g_kernelMutex = g_kernelMutexStorage.get();
+std::condition_variable& g_kernelCondition = g_kernelConditionStorage.get();
 
 std::atomic<DWORD> g_nextThreadId{1000};
 thread_local ThreadObject* t_currentThread = nullptr;

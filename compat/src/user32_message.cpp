@@ -33,10 +33,11 @@ struct Queue
 	UINT_PTR nextTimerId = 0x1000;
 };
 
+// Immortal: other threads post messages while exit() runs static destructors.
 Queue& Q()
 {
-	static Queue queue;
-	return queue;
+	static Immortal<Queue> queue;
+	return queue.get();
 }
 
 thread_local DWORD t_messageTime = 0;

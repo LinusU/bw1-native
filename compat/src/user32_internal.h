@@ -17,6 +17,7 @@
 #include <thread>
 #include <vector>
 
+#include "immortal.h"
 #include "platform.h"
 
 namespace bw1::user32
