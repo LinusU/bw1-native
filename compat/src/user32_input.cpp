@@ -462,8 +462,12 @@ void WarpTo(int x, int y)
 //   text <utf8>             SDL text input (what typing a name produces; key-down alone does not type)
 //   key <SDL key name>      press and release, e.g. Return, Escape, F1, A
 //   move <x> <y>
-//   click <x> <y> [left|right]
-//   drag <x1> <y1> <x2> <y2> [left|right]
+//   click <x> <y> [left|right|middle]
+//   drag <x1> <y1> <x2> <y2> [left|right|middle]
+//   down <x> <y> [left|right|middle]    press and keep the button held (several may be held at once)
+//   up <x> <y> [left|right|middle]
+//   dblclick <x> <y> [left|right|middle]
+//   wheel <notches>         positive scrolls away from the user
 //   shot <path>             save the next presented frame as a PNG
 //   quit                    post SDL_EVENT_QUIT
 namespace script
@@ -477,6 +481,7 @@ struct Step
 		KEY,
 		MOVE,
 		BUTTON,
+		WHEEL,
 		SHOT,
 		QUIT
 	} kind = WAIT;
@@ -485,6 +490,7 @@ struct Step
 	float x = 0, y = 0;
 	int button = SDL_BUTTON_LEFT;
 	bool down = false;
+	int clicks = 1;
 };
 
 std::vector<Step> g_steps;
@@ -505,9 +511,19 @@ void Add(Step::Kind kind, int delayMs, float x = 0, float y = 0)
 	g_steps.push_back(step);
 }
 
-void AddButton(float x, float y, int button, bool down, int delayMs)
+int ParseButton(const std::string& which)
+{
+	if (which == "right")
+		return SDL_BUTTON_RIGHT;
+	if (which == "middle")
+		return SDL_BUTTON_MIDDLE;
+	return SDL_BUTTON_LEFT;
+}
+
+void AddButton(float x, float y, int button, bool down, int delayMs, int clicks = 1)
 {
 	Step step;
+	step.clicks = clicks;
 	step.kind = Step::BUTTON;
 	step.delayMs = delayMs;
 	step.x = x;
@@ -588,12 +604,35 @@ void Load()
 				x2 = x, y2 = y;
 			std::string which;
 			words >> which;
-			int button = which == "right" ? SDL_BUTTON_RIGHT : SDL_BUTTON_LEFT;
+			int button = ParseButton(which);
 			Add(Step::MOVE, kPressMs, x, y);
 			AddButton(x, y, button, true, kPressMs);
 			for (int i = 1; i <= kDragSteps && verb == "drag"; ++i)
 				Add(Step::MOVE, 20, x + (x2 - x) * i / kDragSteps, y + (y2 - y) * i / kDragSteps);
 			AddButton(x2, y2, button, false, 50);
+		}
+		else if (verb == "down" || verb == "up" || verb == "dblclick")
+		{
+			float x = 0, y = 0;
+			std::string which;
+			words >> x >> y >> which;
+			int button = ParseButton(which);
+			Add(Step::MOVE, kPressMs, x, y);
+			if (verb == "dblclick")
+			{
+				AddButton(x, y, button, true, kPressMs);
+				AddButton(x, y, button, false, kPressMs);
+				AddButton(x, y, button, true, kPressMs, 2);
+				AddButton(x, y, button, false, 50, 2);
+			}
+			else
+				AddButton(x, y, button, verb == "down", kPressMs);
+		}
+		else if (verb == "wheel")
+		{
+			float notches = 0;
+			words >> notches;
+			Add(Step::WHEEL, 50, 0, notches);
 		}
 		else if (verb == "quit")
 			Add(Step::QUIT, 0);
@@ -666,9 +705,18 @@ void Execute(const Step& step, Window* window)
 		event.button.windowID = id;
 		event.button.button = (Uint8)step.button;
 		event.button.down = step.down;
-		event.button.clicks = 1;
+		event.button.clicks = (Uint8)step.clicks;
 		event.button.x = wx;
 		event.button.y = wy;
+		SDL_PushEvent(&event);
+		break;
+	}
+	case Step::WHEEL:
+	{
+		event.type = SDL_EVENT_MOUSE_WHEEL;
+		event.wheel.windowID = id;
+		event.wheel.y = step.y;
+		event.wheel.direction = SDL_MOUSEWHEEL_NORMAL;
 		SDL_PushEvent(&event);
 		break;
 	}
