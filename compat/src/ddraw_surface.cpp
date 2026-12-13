@@ -675,21 +675,20 @@ HRESULT Surface::LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags)
 	}
 	if (!(flags & DDLOCK_DISCARDCONTENTS))
 	{
-		std::vector<float> z((size_t)w * h, 1.0f);
-		if (depth_tex && !gpu::Download(depth_tex, w, h, (uint8_t*)z.data()))
-			return DDERR_SURFACELOST;
 		uint32_t max = fmt.bpp == 16 ? 0xffffu : fmt.zbits >= 32 ? 0xffffffffu : (1u << fmt.zbits) - 1;
-		for (int y = 0; y < h; y++)
-			for (int x = 0; x < w; x++)
+		if (!depth_tex)
+			ConvertDepth(nullptr, mem, pitch, w, h, bytes, max);
+		else
+		{
+			auto convert = [](const void* data, size_t, void* user)
 			{
-				float f = std::min(std::max(z[(size_t)y * w + x], 0.0f), 1.0f);
-				uint32_t v = (uint32_t)((double)f * max + 0.5);
-				uint8_t* p = mem + (size_t)y * pitch + (size_t)x * bytes;
-				if (bytes == 2)
-					*(uint16_t*)p = (uint16_t)v;
-				else
-					*(uint32_t*)p = v;
-			}
+				Surface* s = static_cast<Surface*>(user);
+				uint32_t max = s->fmt.bpp == 16 ? 0xffffu : s->fmt.zbits >= 32 ? 0xffffffffu : (1u << s->fmt.zbits) - 1;
+				ConvertDepth(static_cast<const float*>(data), s->mem, s->pitch, s->w, s->h, s->fmt.bpp / 8, max);
+			};
+			if (!gpu::DownloadMapped(depth_tex, w, h, convert, this))
+				return DDERR_SURFACELOST;
+		}
 	}
 	GetDesc(desc);
 	desc->dwFlags |= DDSD_LPSURFACE | DDSD_PITCH;

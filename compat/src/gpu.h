@@ -113,6 +113,9 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 void Flush(bool wait);
 // Flushes, then copies the RGBA8 contents of `tex` into `out` (w*h*4).
 bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out);
+// As Download, but hands the mapped GPU memory (w*h*4 bytes) to `consume` instead of copying it.
+bool DownloadMapped(SDL_GPUTexture* tex, int w, int h, void (*consume)(const void* data, size_t size, void* user),
+                    void* user);
 
 // Saves the frame of the next present (the game-space image, before letterboxing) to `path` as a PNG.
 void SaveNextPresent(const char* path);

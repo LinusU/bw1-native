@@ -1094,6 +1094,12 @@ void Flush(bool wait)
 
 bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out)
 {
+	return DownloadMapped(tex, w, h, [](const void* data, size_t size, void* user) { memcpy(user, data, size); }, out);
+}
+
+bool DownloadMapped(SDL_GPUTexture* tex, int w, int h, void (*consume)(const void* data, size_t size, void* user),
+                    void* user)
+{
 	Guard g;
 	if (!S.ok || !tex)
 		return false;
@@ -1125,7 +1131,7 @@ bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out)
 		void* m = SDL_MapGPUTransferBuffer(S.device, tb, false);
 		if (m)
 		{
-			memcpy(out, m, (size_t)w * h * 4);
+			consume(m, (size_t)w * h * 4, user);
 			SDL_UnmapGPUTransferBuffer(S.device, tb);
 			ok = true;
 		}

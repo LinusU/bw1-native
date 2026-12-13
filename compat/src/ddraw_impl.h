@@ -27,6 +27,10 @@ class DirectDraw;
 class Surface;
 class Device;
 
+// Converts a D32 float depth image (0 near to 1 far; null means all far) to unsigned integers of `bytes` (2 or 4)
+// with `max` the largest value, into `dst` with rows `pitch` bytes apart. Built optimized (see CMakeLists.txt).
+void ConvertDepth(const float* src, uint8_t* dst, int pitch, int w, int h, uint32_t bytes, uint32_t max);
+
 extern int g_log_level; // BW1_DD_LOG=1 logs formats and rare paths
 
 void LogF(const char* fmt, ...) __attribute__((format(printf, 1, 2)));

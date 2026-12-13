@@ -89,6 +89,8 @@ file(GLOB_RECURSE BW1_COMPAT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/compa
 add_library(bw1_compat OBJECT ${BW1_COMPAT_SOURCES})
 target_link_libraries(bw1_compat PRIVATE bw1_decomp_flags)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
+# Per-pixel loops run every frame (the sky reads the Z buffer), so they stay fast in Debug builds too.
+set_source_files_properties(${CMAKE_SOURCE_DIR}/compat/src/ddraw_zconv.cpp PROPERTIES COMPILE_OPTIONS -O2)
 
 set(BW1_DEFAULT_GAME_DIR "" CACHE PATH "Black & White install used when BW1_GAME_DIR is not set")
 add_library(bw1_main OBJECT src/main.cpp)
