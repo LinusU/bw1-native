@@ -2,7 +2,9 @@
 // up with GetProcAddress, implemented on the VM in vm.cpp. The first argument of most functions is
 // the LHTransport the original uses to talk to the game; nothing here needs it.
 #include <cstdarg>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
@@ -66,7 +68,17 @@ public:
 			{
 				start_call(id);
 			}
+			const bool log = ScriptLogEnabled();
+			char arguments[160] = "";
+			if (log)
+			{
+				FormatValues(function.ArgCount, arguments, sizeof(arguments));
+			}
 			function.Handler();
+			if (log)
+			{
+				LogCall(function, arguments);
+			}
 			if (end_call != nullptr)
 			{
 				end_call(id);
@@ -82,6 +94,44 @@ public:
 		{
 			vm->Push(0, kTypeFloat);
 		}
+	}
+
+	static bool ScriptLogEnabled()
+	{
+		static const bool enabled = getenv("BW1_SCRIPT_LOG") != nullptr;
+		return enabled;
+	}
+
+	// Formats the topmost values of the running task's stack, the last one being on top.
+	void FormatValues(uint32_t wanted, char* out, size_t size) const
+	{
+		const Stack& stack = vm->current_stack();
+		size_t used = 0;
+		out[0] = '\0';
+		const uint32_t count = wanted < stack.count ? wanted : stack.count;
+		for (uint32_t i = stack.count - count; i < stack.count && used + 1 < size; i++)
+		{
+			const bool is_float = stack.types[i] == kTypeFloat || stack.types[i] == kTypeVector;
+			const int written = is_float ? snprintf(out + used, size - used, " %g", AsFloat(stack.values[i]))
+			                             : snprintf(out + used, size - used, " %d", static_cast<int>(stack.values[i]));
+			if (written < 0)
+			{
+				break;
+			}
+			used += static_cast<size_t>(written);
+		}
+	}
+
+	// One line per game function a script calls; the results are the values left on the stack.
+	void LogCall(const ScriptFunctionTable& function, const char* arguments) const
+	{
+		const Task* task = vm->running_task();
+		char results[96];
+		FormatValues(function.ReturnCount, results, sizeof(results));
+		static const std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
+		const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+		fprintf(stderr, "[script] %.2f #%u t%u %s ip %u: %s(%s ) ->%s\n", seconds, vm->tick_count(), task != nullptr ? task->id : 0,
+		        task != nullptr ? task->name : "-", task != nullptr ? task->ip : 0, function.Name, arguments, results);
 	}
 
 	void AddReference(uint32_t object) override { CallReference(add_reference, object); }
