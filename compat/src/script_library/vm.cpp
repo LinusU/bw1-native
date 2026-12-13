@@ -310,7 +310,13 @@ void VM::StopAllTasks()
 {
 	while (!tasks_.empty())
 	{
-		StopTaskObject(tasks_.front());
+		std::shared_ptr<Task> task = tasks_.front();
+		StopTaskObject(task);
+		// A task that ended while it ran is marked dead but stays queued until the scheduler sweeps it.
+		if (!tasks_.empty() && tasks_.front() == task)
+		{
+			tasks_.erase(tasks_.begin());
+		}
 	}
 	current_stack_ = &main_stack_;
 }
