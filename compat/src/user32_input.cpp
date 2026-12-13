@@ -694,6 +694,12 @@ void Execute(const Step& step, Window* window)
 		event.motion.windowID = id;
 		event.motion.x = wx;
 		event.motion.y = wy;
+		// A real pointer reports how far it moved; DirectInput's relative deltas come from that.
+		static float lastX = wx, lastY = wy;
+		event.motion.xrel = wx - lastX;
+		event.motion.yrel = wy - lastY;
+		lastX = wx;
+		lastY = wy;
 		SDL_PushEvent(&event);
 		break;
 	}
