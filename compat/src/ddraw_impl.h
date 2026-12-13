@@ -111,6 +111,8 @@ public:
 	bool cpu_valid = true;
 	bool gpu_valid = false;
 	SDL_GPUTexture* depth_tex = nullptr; // Z buffers
+	gpu::PendingDownload* z_pending = nullptr; // queued readback of depth_tex for the next LockZ
+	bool z_valid = false;                      // mem holds a converted depth image
 
 	bool IsRenderTarget() const { return is_primary || is_back || (caps.dwCaps & DDSCAPS_3DDEVICE) != 0 || force_rt; }
 	bool force_rt = false;

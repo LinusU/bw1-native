@@ -90,6 +90,8 @@ Surface::~Surface()
 {
 	if (tex)
 		gpu::DestroyTexture(tex);
+	if (z_pending)
+		gpu::DownloadCancel(z_pending);
 	if (depth_tex)
 		gpu::DestroyTexture(depth_tex);
 	if (mem)
@@ -675,19 +677,45 @@ HRESULT Surface::LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags)
 	}
 	if (!(flags & DDLOCK_DISCARDCONTENTS))
 	{
-		uint32_t max = fmt.bpp == 16 ? 0xffffu : fmt.zbits >= 32 ? 0xffffffffu : (1u << fmt.zbits) - 1;
+		// The sky reads a few pixels each frame, so the depth is read back asynchronously and a lock sees the image
+		// the previous lock queued (one frame late) rather than stalling until the GPU has drawn this frame. Only
+		// the first lock, or one after a failed readback, waits.
+		auto convert = [](const void* data, size_t, void* user)
+		{
+			Surface* s = static_cast<Surface*>(user);
+			uint32_t max = s->fmt.bpp == 16 ? 0xffffu : s->fmt.zbits >= 32 ? 0xffffffffu : (1u << s->fmt.zbits) - 1;
+			ConvertDepth(static_cast<const float*>(data), s->mem, s->pitch, s->w, s->h, s->fmt.bpp / 8, max);
+			s->z_valid = true;
+		};
 		if (!depth_tex)
-			ConvertDepth(nullptr, mem, pitch, w, h, bytes, max);
+		{
+			if (!z_valid)
+			{
+				uint32_t max = fmt.bpp == 16 ? 0xffffu : fmt.zbits >= 32 ? 0xffffffffu : (1u << fmt.zbits) - 1;
+				ConvertDepth(nullptr, mem, pitch, w, h, bytes, max);
+				z_valid = true;
+			}
+		}
 		else
 		{
-			auto convert = [](const void* data, size_t, void* user)
+			if (z_pending && gpu::DownloadFinish(z_pending, false, convert, this) != 0)
+				z_pending = nullptr;
+			if (!z_valid)
 			{
-				Surface* s = static_cast<Surface*>(user);
-				uint32_t max = s->fmt.bpp == 16 ? 0xffffu : s->fmt.zbits >= 32 ? 0xffffffffu : (1u << s->fmt.zbits) - 1;
-				ConvertDepth(static_cast<const float*>(data), s->mem, s->pitch, s->w, s->h, s->fmt.bpp / 8, max);
-			};
-			if (!gpu::DownloadMapped(depth_tex, w, h, convert, this))
-				return DDERR_SURFACELOST;
+				// Nothing usable yet: wait for the queued readback, or make one.
+				if (z_pending)
+				{
+					int r = gpu::DownloadFinish(z_pending, true, convert, this);
+					(void)r;
+					z_pending = nullptr;
+				}
+				else if (!gpu::DownloadMapped(depth_tex, w, h, convert, this))
+					return DDERR_SURFACELOST;
+				if (!z_valid)
+					return DDERR_SURFACELOST;
+			}
+			if (!z_pending)
+				z_pending = gpu::DownloadBegin(depth_tex, w, h);
 		}
 	}
 	GetDesc(desc);

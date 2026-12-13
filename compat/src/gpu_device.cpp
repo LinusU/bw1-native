@@ -1097,21 +1097,27 @@ bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out)
 	return DownloadMapped(tex, w, h, [](const void* data, size_t size, void* user) { memcpy(user, data, size); }, out);
 }
 
-bool DownloadMapped(SDL_GPUTexture* tex, int w, int h, void (*consume)(const void* data, size_t size, void* user),
-                    void* user)
+struct PendingDownload
+{
+	SDL_GPUTransferBuffer* tb = nullptr;
+	SDL_GPUFence*          fence = nullptr;
+	size_t                 size = 0;
+};
+
+PendingDownload* DownloadBegin(SDL_GPUTexture* tex, int w, int h)
 {
 	Guard g;
 	if (!S.ok || !tex)
-		return false;
+		return nullptr;
 	Flush(false);
 	S.stats.readbacks++;
 	SDL_GPUTransferBufferCreateInfo ti = {};
 	ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD;
 	ti.size = (Uint32)(w * h * 4);
 	SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(S.device, &ti);
-	SDL_GPUCommandBuffer* cb = SDL_AcquireGPUCommandBuffer(S.device);
-	SDL_GPUCopyPass* cp = SDL_BeginGPUCopyPass(cb);
-	SDL_GPUTextureRegion src = {};
+	SDL_GPUCommandBuffer*  cb = SDL_AcquireGPUCommandBuffer(S.device);
+	SDL_GPUCopyPass*       cp = SDL_BeginGPUCopyPass(cb);
+	SDL_GPUTextureRegion   src = {};
 	src.texture = tex;
 	src.w = w;
 	src.h = h;
@@ -1123,21 +1129,49 @@ bool DownloadMapped(SDL_GPUTexture* tex, int w, int h, void (*consume)(const voi
 	SDL_DownloadFromGPUTexture(cp, &src, &dst);
 	SDL_EndGPUCopyPass(cp);
 	SDL_GPUFence* fence = SDL_SubmitGPUCommandBufferAndAcquireFence(cb);
-	bool ok = false;
-	if (fence)
+	if (!fence)
 	{
-		SDL_WaitForGPUFences(S.device, true, &fence, 1);
-		SDL_ReleaseGPUFence(S.device, fence);
-		void* m = SDL_MapGPUTransferBuffer(S.device, tb, false);
-		if (m)
-		{
-			consume(m, (size_t)w * h * 4, user);
-			SDL_UnmapGPUTransferBuffer(S.device, tb);
-			ok = true;
-		}
+		SDL_ReleaseGPUTransferBuffer(S.device, tb);
+		return nullptr;
 	}
-	SDL_ReleaseGPUTransferBuffer(S.device, tb);
-	return ok;
+	return new PendingDownload{tb, fence, (size_t)w * h * 4};
+}
+
+int DownloadFinish(PendingDownload* p, bool wait, void (*consume)(const void* data, size_t size, void* user),
+                   void* user)
+{
+	Guard g;
+	if (!wait && !SDL_QueryGPUFence(S.device, p->fence))
+		return 0;
+	SDL_WaitForGPUFences(S.device, true, &p->fence, 1);
+	int   result = -1;
+	void* m = SDL_MapGPUTransferBuffer(S.device, p->tb, false);
+	if (m)
+	{
+		consume(m, p->size, user);
+		SDL_UnmapGPUTransferBuffer(S.device, p->tb);
+		result = 1;
+	}
+	DownloadCancel(p);
+	return result;
+}
+
+void DownloadCancel(PendingDownload* p)
+{
+	Guard g;
+	if (!p)
+		return;
+	SDL_WaitForGPUFences(S.device, true, &p->fence, 1);
+	SDL_ReleaseGPUFence(S.device, p->fence);
+	SDL_ReleaseGPUTransferBuffer(S.device, p->tb);
+	delete p;
+}
+
+bool DownloadMapped(SDL_GPUTexture* tex, int w, int h, void (*consume)(const void* data, size_t size, void* user),
+                    void* user)
+{
+	PendingDownload* p = DownloadBegin(tex, w, h);
+	return p && DownloadFinish(p, true, consume, user) == 1;
 }
 
 } // namespace bw1::gpu

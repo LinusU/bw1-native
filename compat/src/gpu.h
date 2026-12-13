@@ -116,6 +116,14 @@ bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out);
 // As Download, but hands the mapped GPU memory (w*h*4 bytes) to `consume` instead of copying it.
 bool DownloadMapped(SDL_GPUTexture* tex, int w, int h, void (*consume)(const void* data, size_t size, void* user),
                     void* user);
+// Asynchronous form: DownloadBegin flushes and queues the copy without waiting; DownloadFinish hands the data to
+// `consume` once the GPU is done (returns 1; 0 if not done yet and !wait, -1 on failure; the download is freed
+// unless 0). DownloadCancel frees an unfinished download (it waits for the GPU first).
+struct PendingDownload;
+PendingDownload* DownloadBegin(SDL_GPUTexture* tex, int w, int h);
+int              DownloadFinish(PendingDownload* p, bool wait, void (*consume)(const void* data, size_t size, void* user),
+                                void* user);
+void             DownloadCancel(PendingDownload* p);
 
 // Saves the frame of the next present (the game-space image, before letterboxing) to `path` as a PNG.
 void SaveNextPresent(const char* path);
