@@ -486,9 +486,8 @@ HRESULT CpuBlt(Surface* dst, const RECT& d, Surface* src, const RECT& s, bool ke
 	if (src->fmt.IsZ() || dst->fmt.IsZ())
 		return DDERR_UNSUPPORTED;
 
-	// General path: decode the source rectangle, scale, optionally key, encode.
-	if (src->fmt.IsDXT() && !(s.left == 0 && s.top == 0 && sw == src->w && sh == src->h))
-		return DDERR_UNSUPPORTED;
+	// General path: decode the source rectangle (of a DXT surface too: the save game pictures are cut out of
+	// a larger compressed texture), scale, optionally key, encode.
 	std::vector<uint8_t> srgba((size_t)sw * sh * 4);
 	src->DecodeToRGBA(s.left, s.top, sw, sh, srgba.data(), false);
 	std::vector<uint8_t> smask;
