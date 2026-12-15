@@ -29,7 +29,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ROOT / "local" / "runs"
 OVERLAY = RUNS / "overlay"
-REGISTRY = ROOT / "tools" / "drydock-directx.reg"
 DECOMP = ROOT / "work" / "equivalent"
 VENV_BIN = ROOT / ".venv" / "bin"
 DRYDOCK = Path(os.environ.get("DRYDOCK", Path.home() / "coding" / "drydock86" / "target" / "release" / "drydock"))
@@ -138,7 +137,6 @@ def drydock_args(run: Path, overlay: Path, artifacts: Path):
         "--exe", str(run / "runblack.exe"),
         "--root", str(GAME_DIR),
         "--overlay", str(overlay),
-        "--reg", str(REGISTRY),
         "--artifacts", str(artifacts),
     ]
 
