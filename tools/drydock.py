@@ -181,7 +181,7 @@ def play(args) -> None:
 
 
 def replay(args) -> None:
-    run = Path(args.run) if args.run else latest_run()
+    run = Path(args.run).resolve() if args.run else latest_run()
     previous = json.loads((run / "report.json").read_text())
     overlay = run / "replay-overlay"
     shutil.rmtree(overlay, ignore_errors=True)
