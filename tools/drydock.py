@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Play the x86 build from bw1-decomp under drydock and record where it crashed.
+"""Play the x86 build from bw1-decomp under drydock and record where it crashed or hung.
 
   tools/drydock.py play [--no-build]     build, link with a map, play in a window
   tools/drydock.py replay [RUN]           replay a run's recorded input headless
@@ -7,10 +7,12 @@
 
 Each play run gets its own directory, local/runs/<time>/, holding the executable and linker map it
 ran, the overlay it started from, drydock's report.json and provenance.json (with the recorded
-input), and crash.txt: the faulting function, the recent API calls with their callers, and the code
-addresses on the stack, each named from the map. A function name ending in `$orig$eq$...` is the
-original copy of a function an Equivalent unit replaced (it should be unreachable); one in an
-`eq*` section is compiled code from an Equivalent unit.
+input), and crash.txt: where each thread was, and for a crash the faulting function, the recent API
+calls with their callers and the code addresses on the stack, each named from the map. For a hang,
+press Ctrl-C in the terminal: drydock stops the session and still writes its report.
+
+A function name ending in `$orig$eq$...` is the original copy of a function an Equivalent unit
+replaced (it should be unreachable); one in an `eq*` section is compiled code from an Equivalent unit.
 
 Saves and settings persist in local/runs/overlay between runs; the game directory is mounted
 read-only. RUN defaults to the latest run.
@@ -37,6 +39,7 @@ VERSION = "BW1W120"
 EXE_TARGET = f"build/{VERSION}/runblack-linked.exe"
 REPLAY_MARGIN_SECONDS = 5
 RECENT_APIS = 12
+STACK_CALLERS = 12
 UNHANDLED_EXCEPTION_FILTER = "KERNEL32!UnhandledExceptionFilter"
 MAP_LINE = re.compile(r"\s*([0-9a-f]{4}):[0-9a-f]+\s+(\S+)\s+([0-9a-f]{16})\s+(?:f\s+)?(?:i\s+)?(\S+)")
 SECTION_LINE = re.compile(r"\s*([0-9a-f]{4}):([0-9a-f]{8})\s+([0-9a-f]{8})H\s+(\S+)\s+(CODE|DATA)")
@@ -93,14 +96,26 @@ def symbolize(run: Path, report_dir: Path) -> str:
     report = json.loads((report_dir / "report.json").read_text())
     halt = report.get("halt")
     lines = [f"run: {run}", f"virtual time: {report.get('virtual_s')} s, frames: {report.get('frames_presented')}"]
-    if not halt or halt.get("reason") != "fatal":
-        lines.append(f"no crash (halt: {json.dumps(halt) if halt else 'none'})")
-        return "\n".join(lines) + "\n"
     names = LinkerMap(run / "runblack.map")
     ranges = code_ranges(run / "runblack.exe")
 
     def section(address: int) -> str:
         return next((n for lo, hi, n in ranges if lo <= address < hi), "")
+
+    def where(address: int) -> str:
+        return f"{names.name(address)} [{section(address)}]" if section(address) else f"0x{address:08x}"
+
+    lines.append(f"stop: {json.dumps(report.get('stop'))}")
+    lines.append("threads:")
+    for thread in report.get("threads", []):
+        if not thread.get("internal"):
+            lines.append(f"  {thread['tid']}: {thread['state']}, at {where(thread['eip'])}")
+            # Code addresses on the stack, nearest first: return addresses, give or take stale ones.
+            calls = [value for value in thread.get("stack", []) if section(value)][:STACK_CALLERS]
+            lines.extend(f"      {where(value)}" for value in calls)
+    if not halt or halt.get("reason") != "fatal":
+        lines.append(f"no crash (halt: {json.dumps(halt) if halt else 'none'})")
+        return "\n".join(lines) + "\n"
 
     detail = halt.get("detail", "")
     lines.append(f"crash: {detail}")
@@ -152,7 +167,16 @@ def play(args) -> None:
         build(Path(args.decomp), run)
     OVERLAY.mkdir(parents=True, exist_ok=True)
     shutil.copytree(OVERLAY, run / "overlay-start")
-    subprocess.run(drydock_args(run, OVERLAY, run) + ["--mode", "play", "--pacing", "realtime"])
+    drydock = subprocess.Popen(drydock_args(run, OVERLAY, run) + ["--mode", "play", "--pacing", "realtime"])
+    while True:
+        try:
+            drydock.wait()
+            break
+        except KeyboardInterrupt:
+            # The terminal interrupts drydock too, which stops the session and writes its report.
+            print("waiting for drydock's report (Ctrl-C again to stop it at once)", file=sys.stderr)
+    if not (run / "report.json").exists():
+        sys.exit(f"drydock exited ({drydock.returncode}) without a report")
     report(run, run)
 
 
