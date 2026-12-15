@@ -9,9 +9,12 @@ The executable must keep the original layout, as the bw1-decomp `equivalent` bra
 an address in the original .text belongs to the unit splits.txt gives it, and runs that unit's
 compiled code only if the unit is Matching; Equivalent units' compiled code is in eq* sections.
 
-Executed code is counted per function (symbols.txt), and a function's whole size counts once any
-of it runs. The functions executed from original bytes are written to --out, by unit, the
-largest first: the worklist for running on source alone.
+A function objdiff matches 100% (the decomp's build/BW1W120/report.json, from `ninja`) counts as
+source even in a NonMatching unit, whose original bytes the link uses: they are the same bytes.
+
+Original functions are counted per function (symbols.txt), and a function's whole size counts once
+any of it runs. Those not matched are written to --out, by unit, the largest first: the worklist
+for running on source alone.
 """
 import argparse
 import bisect
@@ -27,8 +30,6 @@ UNIT_STATE = re.compile(r'Object\(\s*(Matching|NonMatching|Equivalent)\s*,\s*"([
 SPLIT_UNIT = re.compile(r"^(\S.*):\s*$")
 SPLIT_TEXT = re.compile(r"^\s+\.text\s+start:0x([0-9A-Fa-f]+)\s+end:0x([0-9A-Fa-f]+)")
 SYMBOL = re.compile(r"^(\S+) = \.text:0x([0-9A-Fa-f]+); // type:function size:0x([0-9A-Fa-f]+)")
-SOURCE = "source"
-ORIGINAL = "original"
 
 
 def unit_states(decomp: Path):
@@ -59,6 +60,14 @@ def functions(decomp: Path):
     return sorted(out)
 
 
+def matched_functions(report: Path):
+    """Names of the functions objdiff matches 100%."""
+    if not report.exists():
+        sys.exit(f"{report} is missing: build it with ninja in the decomp")
+    units = json.loads(report.read_text())["units"]
+    return {f["name"] for u in units for f in u.get("functions", []) if f.get("fuzzy_match_percent") == 100.0}
+
+
 def exe_sections(exe: Path):
     sys.path.insert(0, str(next((ROOT / ".venv" / "lib").glob("python*/site-packages"))))
     import pefile
@@ -84,12 +93,14 @@ def main() -> None:
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--decomp", type=Path, default=ROOT / "work" / "equivalent")
     parser.add_argument("--out", type=Path, help="write the original functions executed here (TSV)")
+    parser.add_argument("--objdiff-report", type=Path, help="default: DECOMP/build/BW1W120/report.json")
     args = parser.parse_args()
 
     states = unit_states(args.decomp)
     splits = text_splits(args.decomp)
     split_starts = [s[0] for s in splits]
     funcs = functions(args.decomp)
+    matched = matched_functions(args.objdiff_report or args.decomp / "build" / VERSION / "report.json")
     func_starts = [f[0] for f in funcs]
     image_lo, image_hi, sections = exe_sections(args.exe)
     regions = sorted(
@@ -114,25 +125,29 @@ def main() -> None:
         split = find(splits, split_starts, address)
         unit = split[2] if split else None
         state = states.get(unit, "no source") if unit else "no unit"
-        origin = SOURCE if state == "Matching" else ORIGINAL
-        total[f"{state} units ({origin})"] += length
-        if origin == ORIGINAL:
-            i = bisect.bisect_right(func_starts, address) - 1
-            start, size, name = funcs[i] if i >= 0 and funcs[i][0] <= address < funcs[i][0] + funcs[i][1] else (address, 0, f"?{address:08x}")
-            if start not in seen_funcs:
-                seen_funcs.add(start)
-                per_unit[(state, unit or "?")][start] = (size, name)
+        if state == "Matching":
+            total["Matching units (source)"] += length
+            continue
+        i = bisect.bisect_right(func_starts, address) - 1
+        start, size, name = funcs[i] if i >= 0 and funcs[i][0] <= address < funcs[i][0] + funcs[i][1] else (address, 0, f"?{address:08x}")
+        if name in matched:
+            total[f"matched functions in {state} units (source)"] += length
+            continue
+        total[f"{state} units (original)"] += length
+        if start not in seen_funcs:
+            seen_funcs.add(start)
+            per_unit[(state, unit or "?")][start] = (size, name)
 
     exe_total = sum(v for k, v in total.items() if not k.startswith("DLL"))
     print(f"executed blocks: {len(blocks)}, executable bytes: {exe_total}")
     for key, value in sorted(total.items(), key=lambda kv: (kv[0].startswith("DLL"), -kv[1])):
         share = f"{100 * value / exe_total:5.1f}%" if not key.startswith("DLL") else "      "
-        print(f"  {key:34} {value:9} bytes {share}")
+        print(f"  {key:48} {value:9} bytes {share}")
 
     units = sorted(per_unit.items(), key=lambda kv: -sum(s for s, _ in kv[1].values()))
     fn_total = sum(len(f) for _, f in units)
     size_total = sum(s for _, f in units for s, _ in f.values())
-    print(f"\noriginal functions executed: {fn_total} ({size_total // 1024} KiB) in {len(units)} units; largest:")
+    print(f"\nunmatched original functions executed: {fn_total} ({size_total // 1024} KiB) in {len(units)} units; largest:")
     for (state, unit), fs in units[:25]:
         print(f"  {sum(s for s, _ in fs.values()):7} bytes {len(fs):4} functions  {state:11} {unit}")
     if args.out:
