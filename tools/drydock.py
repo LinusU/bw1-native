@@ -7,9 +7,10 @@
   tools/drydock.py symbolize [RUN]        print a run's crash report again
 
 Each play run gets its own directory, local/runs/<time>/, holding the executable and linker map it
-ran, the overlay it started from, drydock's report.json and provenance.json (with the recorded
-input), and crash.txt: where each thread was, and for a crash the faulting function, the recent API
-calls with their callers and the code addresses on the stack, each named from the map. For a hang,
+ran, the overlay it started from, its refresh rate if not the default (refresh-hz), drydock's
+report.json and provenance.json (with the recorded input), and crash.txt: where each thread was,
+and for a crash the faulting function, the recent API calls with their callers and the code
+addresses on the stack, each named from the map. For a hang,
 press Ctrl-C in the terminal: drydock stops the session and still writes its report.
 
 A function name ending in `$orig$eq$...` is the original copy of a function an Equivalent unit
@@ -154,7 +155,7 @@ def drydock_args(run: Path, overlay: Path, artifacts: Path):
         "--root", str(GAME_DIR),
         "--overlay", str(overlay),
         "--artifacts", str(artifacts),
-    ]
+    ] + (["--refresh-hz", (run / "refresh-hz").read_text().strip()] if (run / "refresh-hz").exists() else [])
 
 
 def play(args) -> None:
@@ -168,6 +169,8 @@ def play(args) -> None:
         shutil.copy(latest / "runblack.map", run)
     else:
         build(Path(args.decomp), run)
+    if args.refresh_hz:
+        (run / "refresh-hz").write_text(f"{args.refresh_hz}\n")
     OVERLAY.mkdir(parents=True, exist_ok=True)
     shutil.copytree(OVERLAY, run / "overlay-start")
     drydock = subprocess.Popen(drydock_args(run, OVERLAY, run) + ["--mode", "play", "--pacing", "realtime"])
@@ -212,6 +215,8 @@ def main() -> None:
     p = sub.add_parser("play")
     p.add_argument("--no-build", action="store_true", help="rerun the latest run's executable")
     p.add_argument("--decomp", default=str(DECOMP), help="bw1-decomp checkout to build")
+    p.add_argument("--refresh-hz", type=int, help="display refresh rate drydock emulates (default 60); "
+                   "fewer frames to draw makes play faster. Kept in the run, so replays use it too")
     p.add_argument("--exe", help="play this executable (such as the original) instead of building one")
     p.set_defaults(func=play)
     p = sub.add_parser("replay")
