@@ -18,7 +18,8 @@ import json, os, re, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DECOMP = ROOT / "external" / "bw1-decomp"
+# The checkout CMake builds (BW1_DECOMP_DIR), for its symbols.txt and original executable.
+DECOMP = Path(os.environ.get("BW1_DECOMP_DIR", ROOT / "external" / "bw1-decomp"))
 UNDNAME = "/opt/homebrew/opt/llvm/bin/llvm-undname"
 LINE = re.compile(r"^(\S+) = (\.[\w$]+):0x([0-9A-Fa-f]+); // type:(\w+)(?: size:0x([0-9A-Fa-f]+))?")
 PAGE = 16384

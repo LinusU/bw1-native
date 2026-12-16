@@ -139,7 +139,7 @@ set(BW1_VTABLE_KEYS_SRC ${BW1_GEN_DIR}/vtable_keys.cpp)
 add_custom_command(
   OUTPUT ${BW1_VTABLE_KEYS_SRC} ${BW1_GEN_DIR}/vtable-keys.txt
   COMMAND ${CMAKE_COMMAND} -E make_directory ${BW1_GEN_DIR}
-  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_vtable_keys.py $<TARGET_FILE:bw1_probe>
+  COMMAND ${CMAKE_COMMAND} -E env BW1_DECOMP_DIR=${BW1_DECOMP_DIR} ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_vtable_keys.py $<TARGET_FILE:bw1_probe>
           --version ${BW1_VERSION} --out-dir ${BW1_GEN_DIR} --source ${BW1_VTABLE_KEYS_SRC}
           --compile-commands ${CMAKE_BINARY_DIR}/compile_commands.json
   DEPENDS bw1_probe ${CMAKE_SOURCE_DIR}/tools/gen_vtable_keys.py ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py
@@ -160,9 +160,9 @@ target_link_options(bw1_probe_keys PRIVATE -Wl,-undefined,dynamic_lookup -Wl,-w)
 add_custom_command(
   OUTPUT ${BW1_GEN_DIR}/trap_stubs.S ${BW1_GEN_DIR}/missing.txt
   COMMAND ${CMAKE_COMMAND} -E make_directory ${BW1_GEN_DIR}
-  COMMAND ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py $<TARGET_FILE:bw1_probe_keys>
+  COMMAND ${CMAKE_COMMAND} -E env BW1_DECOMP_DIR=${BW1_DECOMP_DIR} ${BW1_PYTHON} ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py $<TARGET_FILE:bw1_probe_keys>
           --version ${BW1_VERSION} --out-dir ${BW1_GEN_DIR}
-  DEPENDS bw1_probe_keys ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py
+  DEPENDS bw1_probe_keys ${CMAKE_SOURCE_DIR}/tools/gen_trap_stubs.py ${BW1_DECOMP_DIR}/config/${BW1_VERSION}/symbols.txt
   COMMENT "Generating trap stubs for missing symbols")
 set_source_files_properties(${BW1_GEN_DIR}/trap_stubs.S PROPERTIES GENERATED TRUE LANGUAGE ASM)
 
