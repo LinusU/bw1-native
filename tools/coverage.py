@@ -10,7 +10,8 @@ an address in the original .text belongs to the unit splits.txt gives it, and ru
 compiled code only if the unit is Matching; Equivalent units' compiled code is in eq* sections.
 
 A function objdiff matches 100% (the decomp's build/BW1W120/report.json, from `ninja`) counts as
-source even in a NonMatching unit, whose original bytes the link uses: they are the same bytes.
+source in a NonMatching unit, whose original bytes the link uses: they are the same bytes. Not in an
+Equivalent unit: objdiff reports 100% for functions such a unit's source does not define.
 
 Original functions are counted per function (symbols.txt), and a function's whole size counts once
 any of it runs. Those not matched are written to --out, by unit, the largest first: the worklist
@@ -130,7 +131,9 @@ def main() -> None:
             continue
         i = bisect.bisect_right(func_starts, address) - 1
         start, size, name = funcs[i] if i >= 0 and funcs[i][0] <= address < funcs[i][0] + funcs[i][1] else (address, 0, f"?{address:08x}")
-        if name in matched:
+        # An Equivalent unit's compiled code is in eq* sections, so its original .text runs only for
+        # functions the source lacks, whatever objdiff reports for them.
+        if name in matched and state != "Equivalent":
             total[f"matched functions in {state} units (source)"] += length
             continue
         total[f"{state} units (original)"] += length
