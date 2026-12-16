@@ -2,6 +2,7 @@
 """Play the x86 build from bw1-decomp under drydock and record where it crashed or hung.
 
   tools/drydock.py play [--no-build]     build, link with a map, play in a window
+  tools/drydock.py play --exe EXE        play a given executable, such as the original, unsymbolized
   tools/drydock.py replay [RUN]           replay a run's recorded input headless
   tools/drydock.py symbolize [RUN]        print a run's crash report again
 
@@ -63,7 +64,7 @@ def build(decomp: Path, run: Path) -> None:
 class LinkerMap:
     def __init__(self, path: Path) -> None:
         rows = []
-        for line in path.read_text(errors="replace").splitlines():
+        for line in (path.read_text(errors="replace") if path.exists() else "").splitlines():
             m = MAP_LINE.match(line)
             if m:
                 rows.append((int(m[3], 16), m[2], m[4], int(m[1], 16)))
@@ -159,7 +160,9 @@ def drydock_args(run: Path, overlay: Path, artifacts: Path):
 def play(args) -> None:
     run = RUNS / time.strftime("%Y%m%d-%H%M%S")
     run.mkdir(parents=True)
-    if args.no_build:
+    if args.exe:
+        shutil.copy(args.exe, run / "runblack.exe")
+    elif args.no_build:
         latest = latest_run(exclude=run)
         shutil.copy(latest / "runblack.exe", run)
         shutil.copy(latest / "runblack.map", run)
@@ -209,6 +212,7 @@ def main() -> None:
     p = sub.add_parser("play")
     p.add_argument("--no-build", action="store_true", help="rerun the latest run's executable")
     p.add_argument("--decomp", default=str(DECOMP), help="bw1-decomp checkout to build")
+    p.add_argument("--exe", help="play this executable (such as the original) instead of building one")
     p.set_defaults(func=play)
     p = sub.add_parser("replay")
     p.add_argument("run", nargs="?")
