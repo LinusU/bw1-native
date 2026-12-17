@@ -130,7 +130,11 @@ class OriginalImage:
             return None
         code = "H" if m.group(1).startswith("W4") else m.group(1)
         if code.startswith("P"):
-            # A pointer can only be carried over when it starts out null.
+            # A pointer can only be carried over when it starts out null. MSVC also mangles arrays
+            # of class objects (`GFieldInfo Infos[2]`) as pointers; those are not 4 bytes and must
+            # stay full-size trap regions rather than become a single 8-byte pointer.
+            if orig[2] != 4:
+                return None
             raw = self.read(addr, 4)
             return bytes(8) if raw == bytes(4) else None
         size, signed = SCALAR_TYPES[code]
