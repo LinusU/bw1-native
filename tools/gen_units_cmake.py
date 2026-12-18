@@ -27,6 +27,10 @@ for u in units:
     if any(fnmatch.fnmatchcase(u["name"], p) or fnmatch.fnmatchcase(u["source"], p) for p in skip):
         continue
     libs.setdefault(u["lib"], []).append(u)
+owners = {}
+for lib, us in libs.items():
+    for u in us:
+        owners.setdefault(u["source"], set()).add(lib)
 for lib, us in libs.items():
     lines.append(f"set(BW1_UNITS_{lib}")
     lines += [f"  ${{BW1_DECOMP_DIR}}/{u['source']}" for u in us]
@@ -34,8 +38,11 @@ for lib, us in libs.items():
     for u in us:
         defs = [d for d in u["defines"] if not d.startswith(DROP)]
         src = f"${{BW1_DECOMP_DIR}}/{cm(u['source'])[1:-1]}"
+        if len(owners[u["source"]]) > 1:
+            # Source properties apply in every target compiling the source: keep each library's defines its own.
+            defs = [f"$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,bw1_{lib}>:{d}>" for d in defs]
         if defs:
-            lines.append(f"set_source_files_properties({src} PROPERTIES COMPILE_DEFINITIONS {cm(';'.join(defs))})")
+            lines.append(f"set_property(SOURCE {src} APPEND PROPERTY COMPILE_DEFINITIONS {cm(';'.join(defs))})")
         if u.get("includes"):
             lines.append(f"set_source_files_properties({src} PROPERTIES INCLUDE_DIRECTORIES {cm(';'.join(u['includes']))})")
         if u.get("forced_include"):
