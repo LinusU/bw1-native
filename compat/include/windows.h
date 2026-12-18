@@ -22,6 +22,7 @@
 #include "objbase.h"
 #include "mmsystem.h"
 #include "commdlg.h"
+#include "shellapi.h"
 
 #ifndef INADDR_ANY
 #define INADDR_ANY ((unsigned long)0x00000000)
