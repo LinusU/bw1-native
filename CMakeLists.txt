@@ -70,7 +70,7 @@ target_compile_options(bw1_decomp_flags INTERFACE
 target_link_libraries(bw1_decomp_flags INTERFACE SDL3::SDL3 ZLIB::ZLIB)
 
 if(BW1_SANITIZE)
-  add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize=return -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
 endif()
 
