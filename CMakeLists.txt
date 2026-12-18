@@ -146,8 +146,9 @@ add_custom_command(
   COMMENT "Generating trapping key functions for missing vtables")
 add_library(bw1_vtable_keys OBJECT ${BW1_VTABLE_KEYS_SRC})
 target_link_libraries(bw1_vtable_keys PRIVATE bw1_decomp_flags)
-# Same flags as the Black units: their precompiled header and extra include directories.
+# Same flags as the Black units: their precompiled header, release defines and extra include directories.
 set_source_files_properties(${BW1_VTABLE_KEYS_SRC} PROPERTIES GENERATED TRUE
+  COMPILE_DEFINITIONS "_GOLD;_GOLD_"
   INCLUDE_DIRECTORIES "${BW1_DECOMP_DIR}/src/LHALL/Released/Headers;${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development"
   COMPILE_OPTIONS "-include;${BW1_DECOMP_DIR}/src/Black/BlackPCH.h")
 list(APPEND BW1_ALL_OBJECTS $<TARGET_OBJECTS:bw1_vtable_keys>)
