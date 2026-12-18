@@ -336,10 +336,11 @@ inline bool operator!=(const GUID& a, const GUID& b) { return !(a == b); }
 #endif
 #else
 /* windef.h's min/max are macros in the original build. Defining them as macros breaks the C++
- * standard library, so C++ gets function templates that behave the same for mixed types. */
+ * standard library, so C++ gets function templates that behave the same for mixed types. They return
+ * by value: the conditional's own type is a reference to a parameter when both types agree. */
 #ifndef NOMINMAX
-template<class A, class B> constexpr auto (max)(A a, B b) -> decltype(a > b ? a : b) { return a > b ? a : b; }
-template<class A, class B> constexpr auto (min)(A a, B b) -> decltype(a < b ? a : b) { return a < b ? a : b; }
+template<class A, class B> constexpr auto (max)(A a, B b) -> __remove_reference_t(decltype(a > b ? a : b)) { return a > b ? a : b; }
+template<class A, class B> constexpr auto (min)(A a, B b) -> __remove_reference_t(decltype(a < b ? a : b)) { return a < b ? a : b; }
 #endif
 #endif
 
