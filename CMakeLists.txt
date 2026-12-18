@@ -78,6 +78,8 @@ foreach(lib ${BW1_UNIT_LIBS})
   add_library(bw1_${lib} OBJECT ${BW1_UNITS_${lib}})
   target_link_libraries(bw1_${lib} PRIVATE bw1_decomp_flags)
 endforeach()
+# LHAudio's project also searched the LHFile library it was built against (LHReleasedFile.h).
+target_include_directories(bw1_LHAudio PRIVATE ${BW1_DECOMP_DIR}/src/Lionhead/LHFile/ver3.0)
 
 # --- Native implementations kept in the fork (game logic upstream has not decompiled yet) --------
 file(GLOB_RECURSE BW1_FORK_NATIVE_SOURCES CONFIGURE_DEPENDS ${BW1_DECOMP_DIR}/native/*.cpp ${BW1_DECOMP_DIR}/native/*.c)
