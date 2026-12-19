@@ -461,6 +461,7 @@ void WarpTo(int x, int y)
 //   wait <ms>               pause the script
 //   text <utf8>             SDL text input (what typing a name produces; key-down alone does not type)
 //   key <SDL key name>      press and release, e.g. Return, Escape, F1, A
+//   key <name>+<name>       press together, e.g. Left Ctrl+S
 //   move <x> <y>
 //   click <x> <y> [left|right|middle]
 //   drag <x1> <y1> <x2> <y2> [left|right|middle]
@@ -578,15 +579,27 @@ void Load()
 		}
 		else if (verb == "key")
 		{
-			Step step;
-			step.kind = Step::KEY;
-			words >> step.text;
-			step.down = true;
-			step.delayMs = kPressMs;
-			g_steps.push_back(step);
-			step.down = false;
-			step.delayMs = 50;
-			g_steps.push_back(step);
+			std::string names;
+			std::getline(words >> std::ws, names);
+			names.erase(names.find_last_not_of(" \t\r") + 1);
+			std::vector<Step> held;
+			for (size_t start = 0, plus; start < names.size(); start = plus + 1)
+			{
+				plus = std::min(names.find('+', start + 1), names.size());
+				Step step;
+				step.kind = Step::KEY;
+				step.text = names.substr(start, plus - start);
+				step.down = true;
+				step.delayMs = kPressMs;
+				g_steps.push_back(step);
+				held.push_back(step);
+			}
+			for (; !held.empty(); held.pop_back())
+			{
+				held.back().down = false;
+				held.back().delayMs = 50;
+				g_steps.push_back(held.back());
+			}
 		}
 		else if (verb == "move")
 		{
