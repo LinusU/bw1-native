@@ -39,6 +39,41 @@ new saves stay in the recording's `overlay-end`. Neither mode uses your native
 profile. Quit the game or close the window and wait for the terminal to print
 the saved path. A forced kill can prevent finalization.
 
+### Play a campaign in short sessions
+
+Use the **same command each time**, including the first session.
+
+```sh
+.venv/bin/python tools/frame_replay.py record --campaign main
+```
+
+The first launch starts with an empty Drydock profile. Create your player,
+play for as long as you like, save in the game and quit. On later launches,
+continue or load that save in the game. There is no automatic cutoff. Each
+launch makes a new recording, even when you use the same in-game save slot.
+
+The active saves live in `local/frame-campaigns/main/overlay`.
+`local/frame-campaigns/main/recordings.txt` lists the completed recording IDs
+in order. Each recording in `local/frame-recordings/<ID>` has a private
+`overlay-start` for replay and `overlay-end` for resuming from that point.
+You can replay any session independently, including one starting on Land 2.
+
+If you already recorded the first session using `--fresh`, **instead of**
+the first launch above, seed a new campaign from its ending save. Replace
+`ID` with that recording's directory name, or use `latest` if it is the
+most recent recording.
+
+```sh
+.venv/bin/python tools/frame_replay.py record --campaign main --resume ID
+```
+
+Omit `--resume` thereafter. Both `--fresh` and `--resume` refuse to overwrite
+an existing named campaign. Use a different name to branch from an earlier
+save, or `record --resume ID` to make just one separate recording. The older
+timed conversions lack an ending save and cannot seed a campaign.
+
+### Capture interval and comparison
+
 The recorder takes a screenshot on the first presentation and every 1,800
 presentations thereafter. Use `record --every 3600` for roughly two minutes
 between captures at 30 fps. Set the display rate with `--refresh-hz`. Input

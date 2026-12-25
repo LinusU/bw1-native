@@ -22,14 +22,79 @@ from drydock import DRYDOCK, GAME_DIR, OVERLAY, ROOT, RUNS
 
 ORIGINAL = ROOT.parent / "bw1-decomp/orig/BW1W120/runblack-decrypted.exe"
 RECORDINGS = ROOT / "local/frame-recordings"
+CAMPAIGNS = ROOT / "local/frame-campaigns"
+
+
+def saved_overlay(recording):
+    """Only import the final state. The starting copy belongs to replay."""
+    if re.fullmatch(r"[0-9]{8}-[0-9]{6}", str(recording)):
+        recording = RECORDINGS / recording
+    folder = recording_folder(recording)
+    overlay = folder / "overlay-end"
+    if not (folder / "frames.json").is_file() or not (overlay / "overlay.json").is_file():
+        raise ValueError(f"No completed ending save in {folder}. Choose a recording made with --fresh or --campaign.")
+    return overlay
+
+
+@contextlib.contextmanager
+def campaign_profile(name, fresh, resume):
+    """A stable writable profile independent of the lifetime of individual recordings."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", name):
+        raise ValueError("Use lowercase letters, digits, hyphens or underscores for the campaign name")
+    campaign = CAMPAIGNS / name
+    campaign.mkdir(parents=True, exist_ok=True)
+    overlay = campaign / "overlay"
+    history = campaign / "recordings.txt"
+    if campaign.is_symlink() or overlay.is_symlink() or history.is_symlink():
+        raise ValueError(f"Refusing a linked campaign path in {campaign}")
+    with history.open("a") as log:
+        if os.name == "posix":
+            import fcntl
+            try:
+                fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError(f"Campaign {name} is already running") from None
+        if overlay.exists():
+            if fresh or resume is not None:
+                raise ValueError(f"Campaign {name} already exists. Continue it with record --campaign {name}")
+            if log.tell() and not (overlay / "overlay.json").is_file():
+                raise ValueError(f"Missing save manifest for campaign {name}. Check {history} for backups.")
+        elif log.tell():
+            raise ValueError(f"Missing save folder for campaign {name}. Check {history} for backups.")
+        elif resume is not None:
+            with tempfile.TemporaryDirectory(dir=campaign) as temp:
+                shutil.copytree(saved_overlay(resume), Path(temp) / "seed")
+                (Path(temp) / "seed").rename(overlay)
+        else:
+            overlay.mkdir()
+        yield overlay, log
 
 
 def record(args):
     if not 1 <= args.refresh_hz <= 240 or args.every <= 0:
         raise ValueError("Expected 1–240 Hz and a positive capture interval")
+    if args.campaign is not None:
+        with campaign_profile(args.campaign, args.fresh, args.resume) as (overlay, log):
+            folder = record_session(args, overlay)
+            if not (overlay / "overlay.json").is_file():
+                raise RuntimeError(f"No saved overlay for campaign {args.campaign}. Check {overlay}")
+            shutil.copytree(overlay, folder / "overlay-end")
+            print(folder.name, file=log, flush=True)
+            print(f"Continue with .venv/bin/python tools/frame_replay.py record --campaign {args.campaign}")
+    else:
+        separate = args.fresh or args.resume is not None
+        folder = record_session(args, None if separate else OVERLAY)
+        if separate:
+            print(f"Continue with .venv/bin/python tools/frame_replay.py record --resume {folder.name}")
+
+
+def record_session(args, overlay):
     folder = RECORDINGS / time.strftime("%Y%m%d-%H%M%S")
     folder.mkdir(parents=True)
-    overlay = folder / "overlay-end" if args.fresh else OVERLAY
+    if overlay is None:
+        overlay = folder / "overlay-end"
+        if args.resume is not None:
+            shutil.copytree(saved_overlay(args.resume), overlay)
     overlay.mkdir(parents=True, exist_ok=True)
     shutil.copytree(overlay, folder / "overlay-start")
     print(f"Recording in {folder}\nSaves in {overlay}", flush=True)
@@ -48,6 +113,7 @@ def record(args):
     data = load_recording(folder)
     print(f"Saved {data['frames']} frames and {len(data['inputs'])} batches in {folder}")
     print(f"Compare with .venv/bin/python tools/frame_replay.py compare {folder.relative_to(ROOT)}")
+    return folder
 
 
 def recording_folder(path):
@@ -562,7 +628,10 @@ def main():
     play = commands.add_parser("record", help="Play the original in Drydock with input batched at each presentation")
     play.add_argument("--refresh-hz", type=int, default=30)
     play.add_argument("--every", type=int, default=1800, help="Capture frame one and every Nth frame")
-    play.add_argument("--fresh", action="store_true", help="Start a separate profile saved under the recording")
+    play.add_argument("--campaign", help="Start or continue a named profile across independent recordings")
+    start = play.add_mutually_exclusive_group()
+    start.add_argument("--fresh", action="store_true", help="Start empty. Never reset an existing campaign.")
+    start.add_argument("--resume", type=Path, help="Copy a recording's ending save by ID, folder or latest")
     extract = commands.add_parser("extract", help="Measure the original playing a timed run")
     extract.add_argument("run", help="Run ID in local/runs")
     extract.add_argument("recording", type=Path, help="New directory for the recording")

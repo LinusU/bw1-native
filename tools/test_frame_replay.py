@@ -39,11 +39,59 @@ class FrameReplayTest(unittest.TestCase):
                 return 0
 
             launch.return_value.__enter__.return_value.wait.side_effect = finish
-            replay.record(SimpleNamespace(fresh=False, every=60, refresh_hz=30))
+            replay.record(SimpleNamespace(fresh=False, resume=None, campaign=None, every=60, refresh_hz=30))
             (self.out / "99999999-235959").mkdir()
             recording = replay.recording_folder(Path("latest"))
             self.assertEqual((recording / "overlay-start/test").read_text(), "unchanged")
             self.assertEqual((overlay / "test").read_text(), "new save")
+
+    def test_campaign_continues_across_recordings_without_changing_old_saves(self):
+        sessions = []
+        recordings = self.root / "recordings"
+        campaigns = self.root / "campaigns"
+
+        def finish():
+            cmd = launch.call_args.args[0]
+            folder = cmd[cmd.index("--artifacts") + 1]
+            overlay = cmd[cmd.index("--overlay") + 1]
+            save = overlay / "save"
+            sessions.append(save.read_text() if save.exists() else None)
+            save.write_text(folder.name)
+            (overlay / "overlay.json").write_text("{}")
+            (folder / "frames.json").write_text(json.dumps(dict(
+                format="drydock-frames-1", capture_every=60, double_clicks=True, frames=120, inputs=[], refresh_hz=30)))
+            return 0
+
+        def play(n, *options):
+            argv = ["frame_replay.py", "record", *options]
+            with patch("sys.argv", argv), patch.object(replay.time, "strftime", return_value=f"20261225-00000{n}"):
+                replay.main()
+
+        with patch.object(replay, "ROOT", self.root), patch.object(replay, "RECORDINGS", recordings), \
+                patch.object(replay, "CAMPAIGNS", campaigns), patch.object(replay.subprocess, "Popen") as launch:
+            launch.return_value.__enter__.return_value.wait.side_effect = finish
+            play(1, "--campaign", "main")
+            play(2, "--campaign", "main")
+            play(3, "--fresh")
+            play(4, "--campaign", "second", "--resume", "20261225-000003")
+            play(5, "--resume", "20261225-000001")
+            play(6, "--campaign", "main")
+            for flag in (["--fresh"], ["--resume", "latest"]):
+                with self.assertRaisesRegex(ValueError, "already exists"):
+                    play(7, "--campaign", "main", *flag)
+            with self.assertRaises(ValueError):
+                play(7, "--campaign", "../escape")
+            self.assertEqual(sessions, [None, "20261225-000001", None, "20261225-000003",
+                                        "20261225-000001", "20261225-000002"])
+            self.assertEqual((recordings / "20261225-000001/overlay-end/save").read_text(), "20261225-000001")
+            self.assertEqual((recordings / "20261225-000002/overlay-start/save").read_text(), "20261225-000001")
+            self.assertEqual((campaigns / "main/recordings.txt").read_text().splitlines(),
+                             ["20261225-000001", "20261225-000002", "20261225-000006"])
+            with (campaigns / "main/overlay/overlay.json").open() as manifest:
+                self.assertEqual(json.load(manifest), {})
+            (campaigns / "main/overlay/overlay.json").rename(self.root / "missing.json")
+            with self.assertRaisesRegex(ValueError, "Missing save manifest"):
+                play(7, "--campaign", "main")
 
     def test_live_validation_checks_unsampled_times_and_exact_rgb(self):
         (self.run / "live").mkdir()
