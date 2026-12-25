@@ -7,18 +7,29 @@
 
 #include <sys/socket.h>
 #include <unistd.h>
+#include <atomic>
+#include <climits>
+#include <mutex>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
+// The game's x86 layout checks are disabled in compat/include/assert.h.
+// These sizes belong to the transport and must be checked on the host.
+#undef static_assert
+static_assert(sizeof(bw1::wire::Step) == 40 && sizeof(bw1::wire::Event) == 20);
+static_assert(sizeof(bw1::wire::Present) == 428 && sizeof(bw1::wire::Entity) == 84);
+static_assert(sizeof(bw1::wire::Bones) == 16 && sizeof(bw1::wire::Mist) == 40);
+static_assert(sizeof(bw1::wire::Line) == 520 && sizeof(bw1::wire::Prompt) == 296 && sizeof(bw1::wire::Ring) == 20);
 namespace bw1::bridge
 {
 namespace
 {
 struct Connection
 {
-	int                      fd = -1;
+	std::atomic<int>         fd{-1};
+	std::mutex               cursorMutex;
 	unsigned                 hz = 60;
 	unsigned                 frame = 0;
 	uint64_t                 sets = 0;
@@ -39,7 +50,7 @@ struct Connection
 		char* end;
 		long  n = strtol(socket, &end, 10);
 		int   yes = 1;
-		if (!Headless() || FrameReplay::Get() || n < 0 || !*socket || *end || !hz || hz > 1000 ||
+		if (!Headless() || FrameReplay::Get() || n < 0 || n > INT_MAX || !*socket || *end || !hz || hz > 1000 ||
 		    setsockopt(n, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes)) != 0)
 		{
 			fprintf(stderr, "bw1: invalid native bridge launch\n");
@@ -77,10 +88,15 @@ struct Connection
 	void Next()
 	{
 		if (!Transfer(&step, sizeof(step), false) || step.magic != 0x31515742 || step.flags & 2 ||
-		    step.input_count > 65536)
+		    step.input_count > 65536 - events.size())
 			return Stop();
-		events.resize(step.input_count);
-		if (!Transfer(events.data(), events.size() * sizeof(wire::Event), false))
+		// A loading screen can present more than once between message pumps.
+		// Keep the earlier edges until the UI thread consumes them.
+		if (!step.input_count)
+			return;
+		auto pending = events.size();
+		events.resize(pending + step.input_count);
+		if (!Transfer(events.data() + pending, step.input_count * sizeof(wire::Event), false))
 			Stop();
 	}
 
@@ -123,7 +139,8 @@ void PumpInput(void (*send)(const FrameReplay::Event&, unsigned, void*), void* w
 
 void CursorSet(int x, int y)
 {
-	auto& s = State();
+	auto&                       s = State();
+	std::lock_guard<std::mutex> lock(s.cursorMutex);
 	s.cursorX = x;
 	s.cursorY = y;
 	s.sets++;
@@ -152,9 +169,12 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	head.virtual_s = double(s.frame) / s.hz;
 	head.width = width;
 	head.height = height;
-	head.cursor_sets = s.sets;
-	head.cursor_x = s.cursorX;
-	head.cursor_y = s.cursorY;
+	{
+		std::lock_guard<std::mutex> lock(s.cursorMutex);
+		head.cursor_sets = s.sets;
+		head.cursor_x = s.cursorX;
+		head.cursor_y = s.cursorY;
+	}
 
 	// Overlap the GPU copy with gathering world state. Modern view normally
 	// skips the GPU transfer and the full-size pixel buffer entirely.
