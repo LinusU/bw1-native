@@ -1,5 +1,6 @@
 // IDirectDrawSurface7: CPU memory + lazily synchronized GPU texture, Lock/Unlock, Blt, Flip.
 #include "ddraw_impl.h"
+#include "frame_replay.h"
 
 #include "../shaders/ff_uniforms.h"
 
@@ -677,9 +678,8 @@ HRESULT Surface::LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags)
 	}
 	if (!(flags & DDLOCK_DISCARDCONTENTS))
 	{
-		// The sky reads a few pixels each frame, so the depth is read back asynchronously and a lock sees the image
-		// the previous lock queued (one frame late) rather than stalling until the GPU has drawn this frame. Only
-		// the first lock, or one after a failed readback, waits.
+		// The sky samples depth to calculate sun visibility. Live play uses the
+		// latest completed readback to avoid blocking on the GPU.
 		auto convert = [](const void* data, size_t, void* user)
 		{
 			Surface* s = static_cast<Surface*>(user);
@@ -695,6 +695,13 @@ HRESULT Surface::LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags)
 				ConvertDepth(nullptr, mem, pitch, w, h, bytes, max);
 				z_valid = true;
 			}
+		}
+		else if (FrameReplay::Get())
+		{
+			// A replay must always observe the same frame's depth. Polling a
+			// fence can reuse an older image depending on host GPU load.
+			if (!gpu::DownloadMapped(depth_tex, w, h, convert, this))
+				return DDERR_SURFACELOST;
 		}
 		else
 		{
