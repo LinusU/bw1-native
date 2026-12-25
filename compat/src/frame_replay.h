@@ -24,6 +24,15 @@ public:
 	void Presented();
 	unsigned Frame() const { return frame.load(); }
 
+	bool WithinDoubleClickTime(unsigned first, unsigned second) const
+	{
+		// Drydock stamps input messages in whole milliseconds, even on a
+		// long loading frame. Its 10 ms GetTickCount period doesn't apply here.
+		if (!times.empty())
+			return times[second] / 1000000 - times[first] / 1000000 <= 500;
+		return second - first <= hz / 2;
+	}
+
 	uint64_t Nanoseconds() const
 	{
 		const auto n = Frame();

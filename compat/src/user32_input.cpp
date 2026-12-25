@@ -840,7 +840,9 @@ static void ApplyInput(Window* window, const FrameReplay::Event& e, unsigned hz,
 		bool twice = false;
 		if (e.b && e.a < 3 && doubleClicks)
 		{
-			twice = lastButton == e.a && e.after - lastFrame <= hz / 2 &&
+			const auto* replay = FrameReplay::Get();
+			const bool quick = replay ? replay->WithinDoubleClickTime(lastFrame, e.after) : e.after - lastFrame <= hz / 2;
+			twice = lastButton == e.a && quick &&
 			        std::abs(in.mouseX - lastX) <= 2 && std::abs(in.mouseY - lastY) <= 2;
 			lastButton = twice ? -1 : e.a;
 			lastX = in.mouseX;
