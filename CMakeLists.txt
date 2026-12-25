@@ -194,6 +194,23 @@ foreach(lib ${BW1_UNIT_LIBS})
 endforeach()
 set(BW1_LINK_LIBS SDL3::SDL3 ZLIB::ZLIB "-framework CoreFoundation")
 
+# Bink movies are optional for interactive builds, but affect the presentation
+# count (and thus the meaning of recorded input) in frame comparisons.
+option(BW1_MOVIES "Decode installed Bink movies when FFmpeg is available" ON)
+if(BW1_MOVIES)
+  find_package(PkgConfig QUIET)
+  if(PkgConfig_FOUND)
+    pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavutil libswscale)
+  endif()
+  if(TARGET PkgConfig::FFMPEG)
+    set_source_files_properties(compat/src/bink.cpp PROPERTIES
+      COMPILE_DEFINITIONS BW1_FFMPEG=1 INCLUDE_DIRECTORIES "${FFMPEG_INCLUDE_DIRS}")
+    list(APPEND BW1_LINK_LIBS PkgConfig::FFMPEG)
+  else()
+    message(WARNING "FFmpeg development libraries missing. Movies will be skipped, affecting replay timing.")
+  endif()
+endif()
+
 # --- Link, stage 1: find what is missing -----------------------------------------------------------
 # The probe links with undefined symbols allowed; whatever it leaves undefined becomes a trap stub.
 add_executable(bw1_probe ${BW1_ALL_OBJECTS})

@@ -1,5 +1,4 @@
-/* Native replacement for the Bink SDK header: only what LHVideoPlayer uses.
- * Video playback is not implemented yet: BinkOpen returns no handle, so the game skips movies. */
+/* Native replacement for the Bink SDK header: only what LHVideoPlayer uses. */
 #ifndef BW1_COMPAT_BINK_H
 #define BW1_COMPAT_BINK_H
 
@@ -29,7 +28,7 @@ typedef struct BINKSUMMARY
 #define BINKNOSKIP 0x00080000u
 #define BINKSURFACE565 10
 #define BINKSURFACE555 9
-#define BINKSURFACE4444 8
+#define BINKSURFACE4444 7
 
 HBINK BinkOpen(const char* name, uint32_t flags);
 void BinkClose(HBINK bink);
