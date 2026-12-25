@@ -191,3 +191,32 @@ class FrameReplayTest(unittest.TestCase):
         registry.write_text("REGEDIT4\n[HKEY_CURRENT_USER\\Profile]\n@=hex:zz")
         with self.assertRaises(ValueError):
             replay.native_registry(overlay)
+
+    def test_exact_native_repeat(self):
+        stops = [dict(stop="exit", frame=6)] * 2
+        args = (self.run, self.out, [5], stops)
+        for i, folder in enumerate((self.run, self.out)):
+            (folder / "runner/runs").mkdir(parents=True)
+            log = folder / "runner/runs/last.log"
+            log.write_text(f"[script] {i}.20 #4 t2 TEXT_READ( ) -> 1\n")
+            Image.new("RGB", (4, 4), "red").save(folder / "00000005.png")
+        self.assertEqual(replay.check_repeat(*args), 1)
+        with self.assertRaisesRegex(ValueError, "same frame"):
+            replay.check_repeat(*args[:-1], [stops[0], dict(stop="exit", frame=7)])
+        with self.assertRaisesRegex(ValueError, "same frame"):
+            replay.check_repeat(*args[:-1], [dict(stop="error", frame=None)] * 2)
+        log.write_text("[script] 1.20 #4 t2 TEXT_READ( ) -> 0\n")
+        with self.assertRaisesRegex(ValueError, "script call #1"):
+            replay.check_repeat(*args)
+        log.write_text("")
+        with self.assertRaisesRegex(ValueError, "script call #1"):
+            replay.check_repeat(*args)
+        image = Image.new("RGB", (4, 4), "red")
+        image.putpixel((1, 2), (254, 0, 0))
+        image.save(self.out / "00000005.png")
+        with self.assertRaisesRegex(ValueError, "frame 5"):
+            replay.check_repeat(*args)
+        for folder in (self.run, self.out):
+            Image.new("RGB", (4, 4)).save(folder / "00000005.png")
+        with self.assertRaisesRegex(ValueError, "black"):
+            replay.check_repeat(*args)

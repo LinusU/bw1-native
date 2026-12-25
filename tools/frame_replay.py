@@ -5,6 +5,7 @@ import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import html
+from itertools import zip_longest
 import json
 import os
 from pathlib import Path
@@ -291,7 +292,7 @@ def native_script(recording, captures, limit, path):
                 print(slot["after"], args[0], *map(int, args[1:]), *([0] * (5 - len(args))), file=stream)
 
 
-def native(recording, folder, out, captures, limit, build, timeout):
+def native(recording, folder, out, captures, limit, build, timeout, *, trace=False):
     script = out / "input.txt"
     native_script(recording, captures, limit, script)
     # Give tools/run.py its own log and crash paths even when two runs share a build.
@@ -304,6 +305,8 @@ def native(recording, folder, out, captures, limit, build, timeout):
         env = dict(os.environ, BW1_GAME_DIR=str(game), BW1_REGISTRY_FILE=str(game / "bw1-registry.txt"),
                    BW1_FRAME_REPLAY=str(script), BW1_HEADLESS="1", SDL_AUDIO_DRIVER="dummy")
         env.pop("BW1_INPUT_SCRIPT", None)
+        if trace:
+            env["BW1_SCRIPT_LOG"] = "1"
         cmd = [sys.executable, ROOT / "tools/run.py", "--build", runner, "--game-dir", game,
                "--timeout", str(timeout), "--json"]
         result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True, env=env)
@@ -425,20 +428,50 @@ def new_folder(path, source):
     return path
 
 
+def script_trace(run):
+    # Strip only the wall-time column. Keep game turns, arguments and results.
+    with (run / "runner/runs/last.log").open("rb") as log:
+        for line in log:
+            if line.startswith(b"[script] "):
+                yield line.split(b" ", 2)[2]
+
+
+def check_repeat(first, second, captures, stops):
+    if stops[0] != stops[1] or stops[0]["stop"] not in ("exit", "limit"):
+        raise ValueError(f"Native runs did not stop cleanly at the same frame: {stops}")
+    visible = False
+    for frame in captures:
+        name = f"{frame:08d}.png"
+        with Image.open(first / name) as a, Image.open(second / name) as b:
+            x, y = a.convert("RGB"), b.convert("RGB")
+            if x.size != y.size or ImageChops.difference(x, y).getbbox():
+                raise ValueError(f"First different capture at frame {frame}")
+            visible |= x.getbbox() is not None
+    if not visible:
+        raise ValueError("All captures are black")
+    calls = 0
+    for calls, (a, b) in enumerate(zip_longest(script_trace(first), script_trace(second)), 1):
+        if a != b:
+            raise ValueError(f"First different script call #{calls}: {a!r} vs {b!r}")
+    return calls
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
     extract = commands.add_parser("extract", help="Measure the original playing a timed run")
     extract.add_argument("run", help="Run ID in local/runs")
     extract.add_argument("recording", type=Path, help="New directory for the recording")
-    compare = commands.add_parser("compare", help="Replay the same frame batches on both games")
-    compare.add_argument("recording", type=Path)
-    compare.add_argument("output", type=Path, help="New directory for captures, logs and reports")
-    compare.add_argument("--every", type=int, default=1800, help="Presentation interval (default 1800)")
-    compare.add_argument("--limit", type=int, help="Stop after this many frames")
-    compare.add_argument("--build", type=Path, default=ROOT / "build")
+    playback = argparse.ArgumentParser(add_help=False)
+    playback.add_argument("recording", type=Path)
+    playback.add_argument("output", type=Path, help="New directory for captures, logs and reports")
+    playback.add_argument("--every", type=int, default=1800, help="Presentation interval (default 1800)")
+    playback.add_argument("--limit", type=int, help="Stop after this many frames")
+    playback.add_argument("--build", type=Path, default=ROOT / "build")
+    playback.add_argument("--timeout", type=int, default=1800, help="Native wall time budget in seconds")
+    compare = commands.add_parser("compare", parents=[playback], help="Replay the same frame batches on both games")
     compare.add_argument("--reference", type=Path, help="Reuse original images from an earlier comparison")
-    compare.add_argument("--timeout", type=int, default=1800, help="Native wall time budget in seconds")
+    commands.add_parser("repeat", parents=[playback], help="Check pixel and script equality on two native runs")
     args = parser.parse_args()
     if args.action == "extract":
         run = (RUNS / args.run).resolve(strict=True)
@@ -458,6 +491,17 @@ def main():
     captures = capture_frames(limit, args.every)
     build = args.build.resolve(strict=True)
     (build / "blackandwhite").resolve(strict=True)
+    if args.action == "repeat":
+        out = new_folder(args.output, folder)
+        runs = [out / "first", out / "second"]
+        stops = []
+        for run in runs:
+            run.mkdir()
+            stops.append(native(recording, folder, run, captures, limit, build, args.timeout, trace=True))
+        calls = check_repeat(*runs, captures, stops)
+        print(f"Matched {len(captures)} RGB captures, {calls} script calls, "
+              f"{stops[0]['stop']} at {stops[0]['frame']} of {limit} frames")
+        return 0
     identity = reference_id(folder, captures, limit)
     out = new_folder(args.output, folder)
     for side in ("original", "native"):

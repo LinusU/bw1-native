@@ -59,6 +59,25 @@ status. A game can exit normally a few frames early. Reaching the limit means
 playback was stopped there. Neither outcome proves that gameplay matched
 between checkpoints.
 
+## Checking native repeatability
+
+Run two sequential native processes with separate profiles and logging. This
+check uses only the extracted recording and native build.
+
+```sh
+.venv/bin/python tools/frame_replay.py repeat "$rec" "local/repeat-$run" \
+    --build build-frames --every 150
+```
+
+The command requires identical RGB pixels at every checkpoint, identical
+script calls including their game turns and return values, and the same stop
+reason and presentation count. It ignores the host elapsed-time column in
+script logs. It fails on missing images, an entirely black capture set or a
+failed run. Matching natural exits before the limit pass if all requested
+images exist. Inspect the reported frame and script count. Two runs stuck
+on the same menu can agree without entering gameplay. The separate `compare`
+command checks fidelity against the original.
+
 ## Input and clock semantics
 
 `frames.json` stores the format tag `bw1-frames-1`, `refresh_hz`, `double_clicks`,
@@ -85,14 +104,24 @@ The native runner translates batches into a private `input.txt` stream for
 performance-counter and input message times from completed presentations
 and the recorded refresh rate. Repeated input polls cannot replay a batch
 twice. The renderer reads back the requested images before advancing the
-counter. At the limit the runner stops without requesting a save. Thread
-scheduling and game simulation can still vary across runs.
+counter. At the limit the runner stops without requesting a save.
+
+On each native replay presentation the software mixer renders the elapsed
+samples, multimedia timers deliver due callbacks, and ready game workers
+run in creation order until their next blocking call. This keeps speech
+completion and music markers on the same clock as the scripts. The recording
+has no calendar date, so calendar reads start at 2000-01-01 UTC and advance
+by the frame clock. Depth reads for sun visibility wait for the current
+frame. These controls apply only to headless frame playback.
+The repeat check targets a single build, host and data set.
 
 Only `frames.json` and `overlay-start/` are needed from the extracted recording
 for playback. `present-ns.txt` is retained to audit extraction. Both runners
 use disposable writable directories. The native runner clones or copies Data
 and Scripts, creates a private Profiles tree, registry and logs, then applies
-the recorded starting files. The source recording and install stay untouched.
+the recorded starting files. It imports the overlay's Drydock `registry.reg`
+over native install defaults. An empty overlay starts without a profile,
+even if the installation has one. The source recording and install stay untouched.
 
 Run the fixture tests with
 `.venv/bin/python -m unittest discover -s tools -p 'test_frame_replay.py'`.
