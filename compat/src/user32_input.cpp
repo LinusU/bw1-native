@@ -3,6 +3,7 @@
 // Everything that touches SDL runs on the UI thread. The game's mouse thread polls GetAsyncKeyState and
 // GetCursorPos, so those answer from the state the pump caches in Input().
 #include "headless.h"
+#include "frame_replay.h"
 #include "user32_internal.h"
 
 #include <algorithm>
@@ -245,14 +246,10 @@ void HandleMotion(Window* window, const SDL_MouseMotionEvent& motion)
 	Post(ToHandle(window), WM_MOUSEMOVE, (WPARAM)ButtonFlags(), PointParam(x, y));
 }
 
-void HandleButton(Window* window, const SDL_MouseButtonEvent& button)
+void SendButton(Window* window, Uint8 button, bool down, int clicks)
 {
 	InputState& in = Input();
-	int x, y;
-	ClientFromWindow(window, button.x, button.y, &x, &y);
-	in.mouseX = x;
-	in.mouseY = y;
-
+	int x = in.mouseX, y = in.mouseY;
 	struct Mapping
 	{
 		int vk;
@@ -260,7 +257,7 @@ void HandleButton(Window* window, const SDL_MouseButtonEvent& button)
 		WORD xButton;
 	};
 	Mapping mapping;
-	switch (button.button)
+	switch (button)
 	{
 	case SDL_BUTTON_LEFT:
 		mapping = {VK_LBUTTON, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_LBUTTONDBLCLK, 0};
@@ -280,15 +277,34 @@ void HandleButton(Window* window, const SDL_MouseButtonEvent& button)
 	default:
 		return;
 	}
-	SetVK(mapping.vk, button.down);
-	UINT message = button.down ? mapping.down : mapping.up;
+	SetVK(mapping.vk, down);
+	UINT message = down ? mapping.down : mapping.up;
 	// As in Windows, the second click of a double click is reported as a double-click message instead.
-	if (button.down && button.clicks >= 2 && window->cls && (window->cls->style & CS_DBLCLKS))
+	if (down && clicks >= 2 && window->cls && (window->cls->style & CS_DBLCLKS))
 		message = mapping.doubleClick;
 	WPARAM wParam = (WPARAM)ButtonFlags();
 	if (mapping.xButton)
 		wParam |= (WPARAM)mapping.xButton << 16;
 	Post(ToHandle(window), message, wParam, PointParam(x, y));
+}
+
+void HandleButton(Window* window, const SDL_MouseButtonEvent& button)
+{
+	int x, y;
+	ClientFromWindow(window, button.x, button.y, &x, &y);
+	Input().mouseX = x;
+	Input().mouseY = y;
+	SendButton(window, button.button, button.down, button.clicks);
+}
+
+void SendWheel(Window* window, int delta)
+{
+	if (delta == 0)
+		return;
+	InputState& in = Input();
+	in.deltaWheel += delta;
+	WPARAM wParam = ((WPARAM)(WORD)(short)delta << 16) | (WPARAM)(WORD)ButtonFlags();
+	Post(ToHandle(window), WM_MOUSEWHEEL, wParam, PointParam(in.mouseX, in.mouseY));
 }
 
 void HandleWheel(Window* window, const SDL_MouseWheelEvent& wheel)
@@ -297,12 +313,7 @@ void HandleWheel(Window* window, const SDL_MouseWheelEvent& wheel)
 	g_wheelRemainder += notches * WHEEL_DELTA;
 	int delta = (int)g_wheelRemainder;
 	g_wheelRemainder -= (float)delta;
-	if (delta == 0)
-		return;
-	InputState& in = Input();
-	in.deltaWheel += delta;
-	WPARAM wParam = ((WPARAM)(WORD)(short)delta << 16) | (WPARAM)(WORD)ButtonFlags();
-	Post(ToHandle(window), WM_MOUSEWHEEL, wParam, PointParam(in.mouseX, in.mouseY));
+	SendWheel(window, delta);
 }
 
 // How long a loss of focus must last before the game is told it was deactivated.
@@ -778,6 +789,102 @@ InputState& Input()
 	return state;
 }
 
+// Drydock uses a US keyboard for WM_CHAR regardless of the host layout.
+// HandleKey already sends the non-printing characters.
+static int ReplayCharacter(int vk, bool shift, bool caps)
+{
+	if (vk >= 'A' && vk <= 'Z')
+		return shift != caps ? vk : vk + ('a' - 'A');
+	if (vk >= '0' && vk <= '9')
+		return shift ? ")!@#$%^&*("[vk - '0'] : vk;
+	if (vk == VK_SPACE)
+		return ' ';
+	if (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9)
+		return '0' + vk - VK_NUMPAD0;
+	if (vk >= VK_MULTIPLY && vk <= VK_DIVIDE && vk != VK_SEPARATOR)
+		return "*+ -./"[vk - VK_MULTIPLY];
+	if (vk >= 0xBA && vk <= 0xC0)
+		return (shift ? ":+<_>?~" : ";=,-./`")[vk - 0xBA];
+	if (vk >= 0xDB && vk <= 0xDE)
+		return (shift ? "{|}\"" : "[\\]'")[vk - 0xDB];
+	return 0;
+}
+
+// The replay uses game pixels, Win32 wheel units and PC scan codes. Avoid a
+// round trip through host pointer warps, keyboard layout and window scaling.
+static void ReplayInput(FrameReplay& replay, Window* window)
+{
+	static size_t cursor = 0;
+	static int lastButton = -1, lastX, lastY;
+	static unsigned lastFrame;
+	static bool caps;
+	unsigned frame = replay.Frame();
+	InputState& in = Input();
+	while (cursor < replay.events.size() && replay.events[cursor].after <= frame)
+	{
+		const auto& e = replay.events[cursor++];
+		if (e.after != frame)
+			fprintf(stderr, "bw1-frame: input for %u delivered at %u\n", e.after, frame);
+		if (e.kind == "move" || e.kind == "relative")
+		{
+			int dx = e.kind == "move" ? e.a - in.mouseX : e.a;
+			int dy = e.kind == "move" ? e.b - in.mouseY : e.b;
+			in.deltaX += dx;
+			in.deltaY += dy;
+			in.mouseX += dx;
+			in.mouseY += dy;
+			Post(ToHandle(window), WM_MOUSEMOVE, ButtonFlags(), PointParam(in.mouseX, in.mouseY));
+		}
+		else if (e.kind == "button")
+		{
+			constexpr Uint8 buttons[] = {SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE,
+			                             SDL_BUTTON_X1, SDL_BUTTON_X2};
+			if (e.a < 0 || e.a >= (int)std::size(buttons))
+				std::abort();
+			bool twice = false;
+			if (e.b && e.a < 3 && replay.doubleClicks)
+			{
+				twice = lastButton == e.a && e.after - lastFrame <= replay.hz / 2 &&
+				        std::abs(in.mouseX - lastX) <= 2 && std::abs(in.mouseY - lastY) <= 2;
+				lastButton = twice ? -1 : e.a;
+				lastX = in.mouseX;
+				lastY = in.mouseY;
+				lastFrame = e.after;
+			}
+			SendButton(window, buttons[e.a], e.b, twice ? 2 : 1);
+		}
+		else if (e.kind == "wheel")
+			SendWheel(window, e.a);
+		else if (e.kind == "key")
+		{
+			const KeyInfo* info = KeyFromSet1(e.b, e.c);
+			if (!info || info->vk != e.a)
+				info = KeyFromVK(e.a);
+			if (!info)
+			{
+				fprintf(stderr, "bw1-frame: unknown virtual key %d at %u\n", e.a, e.after);
+				std::abort();
+			}
+			SDL_KeyboardEvent key{};
+			key.scancode = info->scancode;
+			key.down = e.d;
+			key.repeat = key.down && in.vkDown[info->vk];
+			key.mod = (in.vkDown[VK_SHIFT] ? SDL_KMOD_SHIFT : 0) | (in.vkDown[VK_MENU] ? SDL_KMOD_ALT : 0) |
+			          (in.vkDown[VK_CONTROL] ? SDL_KMOD_CTRL : 0);
+			HandleKey(window, key);
+			if (key.down && !(key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT)))
+			{
+				if (info->vk == VK_CAPITAL && !key.repeat)
+					caps = !caps;
+				if (int ch = ReplayCharacter(info->vk, key.mod & SDL_KMOD_SHIFT, caps))
+					Post(ToHandle(window), WM_CHAR, ch, 1);
+			}
+		}
+		else if (e.kind != "focus") // Drydock tracks host focus without deactivating the game.
+			std::abort();
+	}
+}
+
 void SetAppActive(bool active) { g_appActive = active; }
 bool AppActive() { return g_appActive; }
 
@@ -787,7 +894,14 @@ void Pump(int waitMs)
 		return;
 	if (g_deferredWarp.exchange(false))
 		WarpTo(g_deferredWarpX, g_deferredWarpY);
-	script::Run();
+	auto* replay = FrameReplay::Get();
+	if (replay)
+	{
+		if (Window* window = MainWindow())
+			ReplayInput(*replay, window);
+	}
+	else
+		script::Run();
 	// A pending script step must not wait behind a long blocking wait for events.
 	if (waitMs > 10 && (script::Active() || g_focusLostAt))
 		waitMs = 10;
@@ -795,7 +909,8 @@ void Pump(int waitMs)
 	bool have = waitMs > 0 ? SDL_WaitEventTimeout(&event, waitMs) : SDL_PollEvent(&event);
 	while (have)
 	{
-		Handle(event);
+		if (!replay || event.type == SDL_EVENT_QUIT || event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED)
+			Handle(event);
 		have = SDL_PollEvent(&event);
 	}
 	if (g_focusLostAt)

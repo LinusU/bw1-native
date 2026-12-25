@@ -1,5 +1,6 @@
 // SDL_gpu device, fixed-function pipelines and the per-frame command list. See gpu.h.
 #include "headless.h"
+#include "frame_replay.h"
 #include "gpu.h"
 
 #include "immortal.h"
@@ -662,8 +663,13 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 	S.cmds.push_back(c);
 	Flush(false);
 	S.stats.presents++;
+	auto* replay = FrameReplay::Get();
+	if (replay)
+		S.shot_path = replay->CapturePath();
 	if (!S.shot_path.empty())
 		SavePresented(tex, tex_w, tex_h, src_x, src_y, src_w, src_h);
+	if (replay)
+		replay->Presented();
 }
 
 namespace

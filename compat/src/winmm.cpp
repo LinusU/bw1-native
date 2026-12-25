@@ -1,6 +1,7 @@
 // winmm: multimedia timers, waveOut volume, and the wave-in, mixer, MCI and MMIO entry points the game
 // calls. Timers run on one shared dispatcher thread. waveOut volume is stored but not applied to the
 // output. The devices the game probes for (microphone, CD audio, mixer) are reported absent.
+#include "frame_replay.h"
 #include <mmsystem.h>
 
 #include <chrono>
@@ -142,6 +143,8 @@ DWORD DwordAt(const MemoryFile* file, int64_t offset)
 
 DWORD WINAPI timeGetTime(void)
 {
+	if (auto* replay = bw1::FrameReplay::Get())
+		return replay->Nanoseconds() / 1000000;
 	static const Clock::time_point start = Clock::now();
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 }

@@ -55,7 +55,8 @@ MSG Make(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 	msg.message = message;
 	msg.wParam = wParam;
 	msg.lParam = lParam;
-	msg.time = (DWORD)NowMs();
+	// Mouse callbacks compare message times against the game clock.
+	msg.time = (DWORD)GetTickCount();
 	POINT cursor;
 	GetCursorPos(&cursor);
 	msg.pt = cursor;

@@ -1,4 +1,5 @@
 // kernel32: clocks, system and file time conversions, and date/time formatting.
+#include "frame_replay.h"
 #include <sys/time.h>
 
 #include <chrono>
@@ -242,6 +243,8 @@ FILETIME bw1::FileTimeFromUnix(time_t seconds, long nanoseconds)
 
 extern "C" unsigned long WINAPI GetTickCount(void)
 {
+	if (auto* replay = bw1::FrameReplay::Get())
+		return replay->Nanoseconds() / 1000000;
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	// Win32 returns a DWORD that wraps every 49.7 days.
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
@@ -249,12 +252,19 @@ extern "C" unsigned long WINAPI GetTickCount(void)
 
 extern "C" ULONGLONG WINAPI GetTickCount64(void)
 {
+	if (auto* replay = bw1::FrameReplay::Get())
+		return replay->Nanoseconds() / 1000000;
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	return static_cast<ULONGLONG>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
 }
 
 extern "C" BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER* lpPerformanceCount)
 {
+	if (auto* replay = bw1::FrameReplay::Get())
+	{
+		lpPerformanceCount->QuadPart = replay->Nanoseconds();
+		return TRUE;
+	}
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	lpPerformanceCount->QuadPart = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
 	return TRUE;
