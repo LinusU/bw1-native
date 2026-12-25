@@ -139,6 +139,34 @@ DWORD DwordAt(const MemoryFile* file, int64_t offset)
 
 } // namespace
 
+// All deadlines before this presentation have elapsed. Deliver them in
+// deadline order (then timer ID), without a worker racing the game thread.
+void bw1::FrameReplay::DispatchTimers()
+{
+	TimerState& timers = Timers();
+	std::unique_lock<std::mutex> lock(timers.mutex);
+	const auto now = Clock::time_point(std::chrono::nanoseconds(Nanoseconds()));
+	for (;;)
+	{
+		auto next = timers.events.end();
+		for (auto it = timers.events.begin(); it != timers.events.end(); ++it)
+		{
+			if (it->second.due <= now && (next == timers.events.end() || it->second.due < next->second.due))
+				next = it;
+		}
+		if (next == timers.events.end())
+			return;
+		const auto [id, event] = *next;
+		if (event.periodic)
+			next->second.due += event.period;
+		else
+			timers.events.erase(next);
+		lock.unlock();
+		event.callback(id, 0, event.user, 0, 0);
+		lock.lock();
+	}
+}
+
 // Timers
 
 DWORD WINAPI timeGetTime(void)
@@ -167,15 +195,17 @@ MMRESULT WINAPI timeSetEvent(UINT uDelay, UINT uResolution, LPTIMECALLBACK fptc,
 
 	TimerState& timers = Timers();
 	std::lock_guard<std::mutex> lock(timers.mutex);
-	if (!timers.dispatcherStarted)
+	auto* replay = bw1::FrameReplay::Get();
+	if (!replay && !timers.dispatcherStarted)
 	{
 		timers.dispatcherStarted = true;
 		std::thread(RunDispatcher).detach();
 	}
 	UINT id = timers.nextId++;
 	Clock::duration period = std::chrono::milliseconds(uDelay);
+	const auto now = replay ? Clock::time_point(std::chrono::nanoseconds(replay->Nanoseconds())) : Clock::now();
 	timers.events.emplace(id, TimerEvent{fptc, static_cast<DWORD>(dwUser), period, (fuEvent & TIME_PERIODIC) != 0,
-	                                     Clock::now() + period});
+	                                     now + period});
 	timers.changed.notify_all();
 	return id;
 }

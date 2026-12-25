@@ -44,8 +44,7 @@ thread_local DWORD t_messageTime = 0;
 
 uint64_t NowMs()
 {
-	using namespace std::chrono;
-	return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
+	return GetTickCount64();
 }
 
 MSG Make(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)

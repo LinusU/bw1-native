@@ -31,6 +31,9 @@ public:
 
 private:
 	explicit FrameReplay(const char* path);
+	void AdvanceAudio();
+	void DispatchTimers();
+	void DispatchWorkers();
 	std::atomic<unsigned> frame{0};
 	std::vector<unsigned> captures;
 	std::string directory;

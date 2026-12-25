@@ -59,6 +59,11 @@ std::string FrameReplay::CapturePath() const
 void FrameReplay::Presented()
 {
 	unsigned now = ++frame;
+	// Speech completion and video callbacks affect script branching. Advance
+	// those clocks on the presenting thread before servicing the next frame.
+	AdvanceAudio();
+	DispatchTimers();
+	DispatchWorkers();
 	if (now % 300 == 0 || now == limit)
 		fprintf(stderr, "bw1-frame: presented %u of %u\n", now, limit);
 	// Like Drydock's bounded run, end immediately after the final readback.

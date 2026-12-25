@@ -113,6 +113,34 @@ set_source_files_properties(
 # LHAudio's project also searched the LHFile library it was built against (LHReleasedFile.h).
 target_include_directories(bw1_LHAudio PRIVATE ${BW1_DECOMP_DIR}/src/Lionhead/LHFile/ver3.0)
 
+# Limit the CRT time() shim to game sources that read the calendar. Do not
+# interpose libc in the host process or redefine time in platform headers.
+set_property(SOURCE
+  ${BW1_DECOMP_DIR}/src/Black/Config.cpp
+  ${BW1_DECOMP_DIR}/src/Black/Game.cpp
+  ${BW1_DECOMP_DIR}/src/Black/GameStats.cpp
+  ${BW1_DECOMP_DIR}/src/Black/GenerateCreatureHTML.cpp
+  ${BW1_DECOMP_DIR}/src/Black/MusicMood.cpp
+  ${BW1_DECOMP_DIR}/src/Black/SaveGameRoom.cpp
+  ${BW1_DECOMP_DIR}/src/Black/ScriptTime.cpp
+  ${BW1_DECOMP_DIR}/src/Black/SpookyVoices.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development/LH3DDivers.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development/LH3DSky.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHAudio/ver7.0/LHAudioAtmos.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHAudio/ver7.0/LHAudioSample.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHAudio/ver7.0/LHAudioSystem.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHMultiplayer/ver4.0/LHDatabase.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHMultiplayer/ver4.0/LHHttp.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHMultiplayer/ver4.0/LHMail.cpp
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHMultiplayer/ver4.0/LHPOP3.cpp
+  APPEND PROPERTY COMPILE_OPTIONS -include ${CMAKE_SOURCE_DIR}/compat/include/bw1_game_clock.h)
+
+# DrawSea reuses the previous scanline's endpoints for rays parallel to the
+# sea. On the first scanline the empty LHPoint constructor leaves stack data
+# in both endpoints, changing the water texture at the horizon across runs.
+set_property(SOURCE ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development/LH3DWater.cpp
+  APPEND PROPERTY COMPILE_OPTIONS -ftrivial-auto-var-init=zero)
+
 # --- Native implementations kept in the fork (game logic upstream has not decompiled yet) --------
 file(GLOB_RECURSE BW1_FORK_NATIVE_SOURCES CONFIGURE_DEPENDS ${BW1_DECOMP_DIR}/native/*.cpp ${BW1_DECOMP_DIR}/native/*.c)
 add_library(bw1_fork_native OBJECT ${BW1_FORK_NATIVE_SOURCES})

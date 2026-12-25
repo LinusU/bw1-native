@@ -37,6 +37,22 @@ void UnixOf(const FILETIME& ft, int64_t* seconds, int* milliseconds)
 	*milliseconds = static_cast<int>((ticks / 10000ULL) % 1000ULL);
 }
 
+// Frame recordings have no calendar origin. Use the same epoch for Win32
+// dates and CRT time() so time-based random seeds follow the replay clock.
+timeval WallTime()
+{
+	timeval result{};
+	if (auto* replay = bw1::FrameReplay::Get())
+	{
+		const auto ns = replay->Nanoseconds();
+		result.tv_sec = 946684800 + ns / 1000000000; // 2000-01-01 UTC
+		result.tv_usec = ns % 1000000000 / 1000;
+	}
+	else
+		gettimeofday(&result, nullptr);
+	return result;
+}
+
 struct DateTimeFields
 {
 	int year, month, weekday, day, hour, minute, second;
@@ -49,7 +65,7 @@ DateTimeFields FieldsOf(const SYSTEMTIME& st)
 
 DateTimeFields NowFields(bool local)
 {
-	time_t now = time(nullptr);
+	time_t now = WallTime().tv_sec;
 	struct tm tm;
 	if (local)
 	{
@@ -230,6 +246,14 @@ std::string DefaultTimePicture(DWORD flags)
 
 } // namespace
 
+extern "C" time_t bw1_time(time_t* destination)
+{
+	const time_t seconds = WallTime().tv_sec;
+	if (destination)
+		*destination = seconds;
+	return seconds;
+}
+
 FILETIME bw1::FileTimeFromUnix(time_t seconds, long nanoseconds)
 {
 	uint64_t ticks = static_cast<uint64_t>(static_cast<int64_t>(seconds) + kEpochDifferenceSeconds) * 10000000ULL;
@@ -283,6 +307,8 @@ extern "C" void WINAPI Sleep(DWORD dwMilliseconds)
 		std::this_thread::yield();
 		return;
 	}
+	if (bw1::SleepReplayWorker(dwMilliseconds))
+		return;
 	if (dwMilliseconds == INFINITE)
 	{
 		for (;;)
@@ -312,8 +338,7 @@ extern "C" void _sleep(DWORD milliseconds)
 
 extern "C" void WINAPI GetSystemTime(LPSYSTEMTIME lpSystemTime)
 {
-	struct timeval now;
-	gettimeofday(&now, nullptr);
+	struct timeval now = WallTime();
 	struct tm tm;
 	gmtime_r(&now.tv_sec, &tm);
 	lpSystemTime->wYear = static_cast<WORD>(tm.tm_year + 1900);
@@ -328,8 +353,7 @@ extern "C" void WINAPI GetSystemTime(LPSYSTEMTIME lpSystemTime)
 
 extern "C" void WINAPI GetLocalTime(LPSYSTEMTIME lpSystemTime)
 {
-	struct timeval now;
-	gettimeofday(&now, nullptr);
+	struct timeval now = WallTime();
 	struct tm tm;
 	localtime_r(&now.tv_sec, &tm);
 	lpSystemTime->wYear = static_cast<WORD>(tm.tm_year + 1900);
@@ -344,8 +368,7 @@ extern "C" void WINAPI GetLocalTime(LPSYSTEMTIME lpSystemTime)
 
 extern "C" void WINAPI GetSystemTimeAsFileTime(LPFILETIME lpSystemTimeAsFileTime)
 {
-	struct timeval now;
-	gettimeofday(&now, nullptr);
+	struct timeval now = WallTime();
 	*lpSystemTimeAsFileTime = bw1::FileTimeFromUnix(now.tv_sec, now.tv_usec * 1000L);
 }
 

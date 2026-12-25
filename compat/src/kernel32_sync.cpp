@@ -2,10 +2,12 @@
 #include <pthread.h>
 
 #include <chrono>
+#include <map>
 #include <mutex>
 #include <thread>
 #include <vector>
 
+#include "frame_replay.h"
 #include "immortal.h"
 #include "kernel_object.h"
 
@@ -24,6 +26,53 @@ std::atomic<DWORD> g_nextThreadId{1000};
 thread_local ThreadObject* t_currentThread = nullptr;
 thread_local DWORD t_threadId = 0;
 
+// Only in replay mode, run game workers cooperatively. Both the music worker
+// (script-visible marker callbacks) and mouse poller normally wake on wall
+// time. Give each ready worker one turn per presentation, in creation order,
+// and wait for its next blocking call. All state uses the kernel mutex.
+struct ReplayWorker
+{
+	uint64_t due = 0;
+	std::function<bool()> ready;
+	bool running = false;
+};
+
+using Workers = std::map<DWORD, ReplayWorker>;
+Immortal<Workers> g_replayWorkers;
+
+void YieldWorker(std::unique_lock<std::mutex>& lock, DWORD milliseconds, std::function<bool()> ready = {})
+{
+	auto& worker = g_replayWorkers.get().at(t_threadId);
+	worker.due = milliseconds == INFINITE ? UINT64_MAX : GetTickCount64() + milliseconds;
+	worker.ready = std::move(ready);
+	worker.running = false;
+	g_kernelCondition.notify_all();
+	g_kernelCondition.wait(lock, [&] { return worker.running; });
+	worker.ready = {};
+}
+
+void RunWorkers(std::unique_lock<std::mutex>& lock, uint64_t now)
+{
+	auto& workers = g_replayWorkers.get();
+	for (auto it = workers.begin(); it != workers.end();)
+	{
+		auto& worker = it->second;
+		if (worker.due > now && (!worker.ready || !worker.ready()))
+		{
+			++it;
+			continue;
+		}
+		const DWORD id = it->first;
+		worker.running = true;
+		g_kernelCondition.notify_all();
+		g_kernelCondition.wait(lock, [&] {
+			auto found = workers.find(id);
+			return found == workers.end() || !found->second.running;
+		});
+		it = workers.upper_bound(id);
+	}
+}
+
 struct ThreadStart
 {
 	ThreadObject* object;
@@ -39,6 +88,11 @@ void* ThreadMain(void* param)
 
 	t_currentThread = object;
 	t_threadId = object->id;
+	if (FrameReplay::Get())
+	{
+		std::unique_lock<std::mutex> lock(g_kernelMutex);
+		g_kernelCondition.wait(lock, [] { return g_replayWorkers.get().at(t_threadId).running; });
+	}
 	DWORD exitCode = (*body)();
 	delete body;
 	FinishCurrentThread(exitCode);
@@ -61,6 +115,21 @@ std::recursive_mutex* MutexOf(LPCRITICAL_SECTION section)
 }
 
 } // namespace
+
+void FrameReplay::DispatchWorkers()
+{
+	std::unique_lock<std::mutex> lock(g_kernelMutex);
+	RunWorkers(lock, GetTickCount64());
+}
+
+bool SleepReplayWorker(DWORD milliseconds)
+{
+	if (!t_currentThread || !FrameReplay::Get())
+		return false;
+	std::unique_lock<std::mutex> lock(g_kernelMutex);
+	YieldWorker(lock, milliseconds);
+	return true;
+}
 
 KernelObject::KernelObject(ObjectKind kind, bool signaledNow, bool autoResetObject)
 	: signaled(signaledNow), autoReset(autoResetObject), kind_(kind)
@@ -151,7 +220,20 @@ DWORD WaitForObjects(DWORD count, const HANDLE* handles, bool waitAll, DWORD mil
 		return false;
 	};
 
-	if (milliseconds == INFINITE)
+	if (FrameReplay::Get() && milliseconds && !satisfied())
+	{
+		if (t_currentThread)
+			YieldWorker(lock, milliseconds, satisfied);
+		else
+			// A synchronous join during shutdown has no more presentations.
+			// Allow sleeping workers to observe their stop event.
+			RunWorkers(lock, milliseconds == INFINITE ? UINT64_MAX - 1 : GetTickCount64() + milliseconds);
+		if (milliseconds == INFINITE)
+			g_kernelCondition.wait(lock, satisfied);
+		else if (!satisfied())
+			return WAIT_TIMEOUT;
+	}
+	else if (milliseconds == INFINITE)
 	{
 		g_kernelCondition.wait(lock, satisfied);
 	}
@@ -198,11 +280,21 @@ HANDLE StartThread(std::function<DWORD()> body, unsigned int stackSize)
 		pthread_attr_setstacksize(&attr, stackSize);
 	}
 	pthread_t thread;
+	if (FrameReplay::Get())
+	{
+		std::lock_guard<std::mutex> lock(g_kernelMutex);
+		g_replayWorkers.get().try_emplace(object->id);
+	}
 	int rc = pthread_create(&thread, &attr, ThreadMain, start);
 	pthread_attr_destroy(&attr);
 	if (rc != 0)
 	{
 		SetLastErrorFromErrno(rc);
+		if (FrameReplay::Get())
+		{
+			std::lock_guard<std::mutex> lock(g_kernelMutex);
+			g_replayWorkers.get().erase(object->id);
+		}
 		delete start->body;
 		delete start;
 		object->Release();
@@ -232,6 +324,8 @@ void FinishCurrentThread(DWORD exitCode)
 	t_currentThread = nullptr;
 	{
 		std::lock_guard<std::mutex> lock(g_kernelMutex);
+		if (FrameReplay::Get())
+			g_replayWorkers.get().erase(object->id);
 		object->exitCode = exitCode;
 		object->signaled = true;
 	}

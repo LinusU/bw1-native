@@ -111,6 +111,8 @@ DWORD WaitForObjects(DWORD count, const HANDLE* handles, bool waitAll, DWORD mil
 // when body returns or ExitCurrentThread is called), or nullptr with the last error set.
 HANDLE StartThread(std::function<DWORD()> body, unsigned int stackSize);
 DWORD CurrentThreadId();
+// A positive Sleep on a replay worker yields to the presenting thread.
+bool SleepReplayWorker(DWORD milliseconds);
 // Records the exit code of the calling thread and signals its handle. Idempotent.
 void FinishCurrentThread(DWORD exitCode);
 // Finishes the calling thread and ends it. Never returns.

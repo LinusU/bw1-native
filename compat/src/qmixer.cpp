@@ -5,6 +5,7 @@
 // Completion and stop notifications are queued by the mixer and delivered from QSWaveMixPump, on
 // the thread that calls it, with no lock held. Waves are decoded to 16-bit PCM on open and resampled
 // linearly while mixing.
+#include "frame_replay.h"
 #include <SDL3/SDL.h>
 
 #include <atomic>
@@ -701,6 +702,24 @@ const char* ErrorName(MMRESULT error)
 }
 } // namespace
 
+// Keep the real mixer and its completion notifications in headless replays.
+// The dummy SDL driver would still consume samples according to wall time.
+void bw1::FrameReplay::AdvanceAudio()
+{
+	HQMIXER__* mixer = g_session.load();
+	if (!mixer)
+		return;
+	std::lock_guard<std::mutex> guard(mixer->lock);
+	// Subtract successive endpoints so fractional rates never drift.
+	const uint64_t frame = Frame();
+	const DWORD samples = frame * mixer->rate / hz - (frame - 1) * mixer->rate / hz;
+	if (samples)
+	{
+		mixer->mixBuffer.resize(samples * kOutputChannels);
+		Mix(mixer, mixer->mixBuffer.data(), samples);
+	}
+}
+
 // --- Session ---------------------------------------------------------------------------------------
 
 HQMIXER QSWaveMixInitEx(QMIXCONFIG* config)
@@ -721,11 +740,12 @@ HQMIXER QSWaveMixInitEx(QMIXCONFIG* config)
 	// latency fields are DirectSound tuning and are ignored.
 
 	// BW1_NO_AUDIO selects SDL's dummy driver: the mixer still runs at real time, nothing is heard.
-	if (getenv("BW1_NO_AUDIO") != NULL)
+	const bool replay = bw1::FrameReplay::Get() != nullptr;
+	if (!replay && getenv("BW1_NO_AUDIO") != NULL)
 	{
 		SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
 	}
-	if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+	if (!replay && !SDL_InitSubSystem(SDL_INIT_AUDIO))
 	{
 		fprintf(stderr, "QSWaveMixInitEx: SDL audio init failed: %s\n", SDL_GetError());
 		Fail(MMSYSERR_NODRIVER);
@@ -752,6 +772,12 @@ HQMIXER QSWaveMixInitEx(QMIXCONFIG* config)
 		ch.hasDistances = false;
 		ch.hasPolar = false;
 		ch.hasWorld = false;
+	}
+
+	if (replay)
+	{
+		g_session.store(mixer);
+		return mixer;
 	}
 
 	SDL_AudioSpec spec;
@@ -863,9 +889,12 @@ void QSWaveMixCloseSession(HQMIXER mixer)
 	g_session.compare_exchange_strong(expected, nullptr);
 	// Destroying the stream stops the audio callback before it returns. Notifications still queued
 	// are dropped; the game frees its waves before closing.
-	SDL_DestroyAudioStream(mixer->stream);
+	if (mixer->stream)
+	{
+		SDL_DestroyAudioStream(mixer->stream);
+		SDL_QuitSubSystem(SDL_INIT_AUDIO);
+	}
 	delete mixer;
-	SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
 void QSWaveMixPump(void)
