@@ -450,7 +450,7 @@ void Handle(const SDL_Event& event)
 
 void ApplyCursor()
 {
-	if (!g_cursorSet)
+	if (Headless() || !g_cursorSet)
 		return;
 	if (g_cursor && g_showCount >= 0)
 		SDL_ShowCursor();
@@ -1044,6 +1044,10 @@ BOOL WINAPI SetCursorPos(int X, int Y)
 #endif
 	Input().mouseX = X;
 	Input().mouseY = Y;
+	// Even a hidden SDL window can warp the desktop pointer. Keep the
+	// virtual cursor above, but never perform or queue a host warp.
+	if (bw1::Headless())
+		return TRUE;
 	if (IsUIThread())
 		WarpTo(X, Y);
 	else
@@ -1080,7 +1084,7 @@ HWND WINAPI SetCapture(HWND hWnd)
 {
 	HWND previous = g_capture;
 	g_capture = hWnd;
-	if (IsUIThread())
+	if (IsUIThread() && !bw1::Headless())
 		SDL_CaptureMouse(true);
 	return previous;
 }
@@ -1088,7 +1092,7 @@ HWND WINAPI SetCapture(HWND hWnd)
 BOOL WINAPI ReleaseCapture(void)
 {
 	g_capture = nullptr;
-	if (IsUIThread())
+	if (IsUIThread() && !bw1::Headless())
 		SDL_CaptureMouse(false);
 	return TRUE;
 }
