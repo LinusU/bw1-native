@@ -38,6 +38,7 @@ struct Connection
 	std::vector<wire::Event> events;
 	std::vector<uint8_t>     pixels;
 	Packet                   packet;
+	bool                     enteredGame = false;
 
 	Connection()
 	{
@@ -87,9 +88,20 @@ struct Connection
 
 	void Next()
 	{
-		if (!Transfer(&step, sizeof(step), false) || step.magic != 0x31515742 || step.flags & 2 ||
+		if (!Transfer(&step, sizeof(step), false) || step.magic != 0x31515742 ||
 		    step.input_count > 65536 - events.size())
 			return Stop();
+		if (step.flags & 2)
+		{
+			// The first-run profile dialog loops until a player responds and
+			// ignores SC_CLOSE. No game is running to autosave at this point.
+			if (!enteredGame)
+			{
+				std::fflush(nullptr);
+				std::_Exit(0);
+			}
+			return Stop();
+		}
 		// A loading screen can present more than once between message pumps.
 		// Keep the earlier edges until the UI thread consumes them.
 		if (!step.input_count)
@@ -180,6 +192,7 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	// skips the GPU transfer and the full-size pixel buffer entirely.
 	auto* copy = (s.step.flags & 1) ? gpu::DownloadBegin(texture, w, h) : nullptr;
 	Snapshot(p, s.step);
+	s.enteredGame |= (head.flags & 2) != 0;
 	head.entity_count = p.entities.size();
 	head.mist_count = p.mists.size();
 	head.line_count = p.lines.size();

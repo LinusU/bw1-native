@@ -517,7 +517,7 @@ void Snapshot(Packet& p, const wire::Step& request)
 	static Meshes meshes;
 	meshes.Update();
 	auto* game = GGame::g_game;
-	if (!game || !LH3DMesh::g_pack)
+	if (!game || !LH3DMesh::g_pack || !GLandscape::Filename[0])
 	{
 		linkState.serial = 0;
 		return;
