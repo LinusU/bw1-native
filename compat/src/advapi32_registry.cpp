@@ -41,6 +41,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "frame_replay.h"
 #include "immortal.h"
 
 #ifndef ERROR_KEY_DELETED
@@ -315,9 +316,11 @@ void EnsureLoaded()
 	g_path = (env != NULL && *env != '\0') ? env : "./bw1-registry.txt";
 
 	FILE* file = fopen(g_path.c_str(), "rb");
+	// A frame replay imports a registry overlay, not a full native install.
+	if (!file || bw1::FrameReplay::Get())
+		SeedDefaults();
 	if (file == NULL)
 	{
-		SeedDefaults();
 		if (!Save())
 			fprintf(stderr, "bw1-registry: cannot write %s; registry changes will not persist\n", g_path.c_str());
 		return;

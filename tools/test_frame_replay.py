@@ -152,6 +152,7 @@ class FrameReplayTest(unittest.TestCase):
             game = self.out / "game"
             replay.scratch(game, overlay)
             self.assertEqual((game / "Profiles/save").read_text(), "recorded")
+            self.assertEqual((game / "bw1-registry.txt").read_text(), "")
             (game / "Profiles/save").write_text("updated")
             (game / "bw1-registry.txt").write_text("updated")
             self.assertEqual(save.read_text(), "recorded")
@@ -166,3 +167,27 @@ class FrameReplayTest(unittest.TestCase):
             (overlay / "overlay.json").write_text(json.dumps(index))
             with self.assertRaises(ValueError):
                 replay.scratch(self.out / "unsafe", overlay)
+
+    def test_import_recorded_registry(self):
+        overlay = self.run / "overlay-start"
+        registry = overlay / "registry.reg"
+        registry.write_text(r'''REGEDIT4
+[HKEY_CURRENT_USER\Profile]
+"Name"=hex:41,00,00,00
+"Count"=dword:12345678
+"Text"="a\\b"
+"GameDir"="C:\\GAME"
+[HKEY_LOCAL_MACHINE\Setup]
+@=hex(1):e9,00
+''')
+        self.assertEqual(replay.native_registry(overlay).splitlines(), [
+            "key CU 50726f66696c65",
+            "value CU 50726f66696c65 4e616d65 3 41000000",
+            "value CU 50726f66696c65 436f756e74 4 78563412",
+            "value CU 50726f66696c65 54657874 1 615c6200",
+            "key LM 5365747570",
+            "value LM 5365747570 - 1 e900",
+        ])
+        registry.write_text("REGEDIT4\n[HKEY_CURRENT_USER\\Profile]\n@=hex:zz")
+        with self.assertRaises(ValueError):
+            replay.native_registry(overlay)

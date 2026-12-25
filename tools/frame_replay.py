@@ -163,6 +163,48 @@ def original(recording, folder, out, captures, limit, exe):
         return dict(frame=frame, stop="limit" if frame == limit else "exit")
 
 
+def native_registry(overlay):
+    """Translate Drydock's REGEDIT4 export to native records, without host profile settings."""
+    path = overlay / "registry.reg"
+    if not path.exists():
+        return ""
+    lines = path.read_text().splitlines()
+    if not lines or lines[0] != "REGEDIT4":
+        raise ValueError(f"Expected a Drydock registry export in {path}")
+    records = []
+    prefix = None
+    for line in lines[1:]:
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            hive, _, key = line[1:-1].partition("\\")
+            root = {"HKEY_CURRENT_USER": "CU", "HKEY_LOCAL_MACHINE": "LM"}.get(hive)
+            prefix = f"{root} {key.encode().hex()}" if root and key else None
+            if prefix:
+                records.append(f"key {prefix}\n")
+            continue
+        if not prefix:
+            continue
+        match = re.fullmatch(r'(@|"(?:\\.|[^"\\])*")=(.*)', line)
+        if not match:
+            raise ValueError(f"Invalid registry entry in {path}")
+        name, raw = match.groups()
+        name = "" if name == "@" else json.loads(name, strict=False)
+        if name.casefold() == "gamedir":
+            continue  # Keep the native runner's private working directory.
+        if raw.startswith('"'):
+            kind, data = 1, json.loads(raw, strict=False).encode("ascii") + b"\0"
+        elif raw.startswith("dword:"):
+            kind, data = 4, int(raw[6:], 16).to_bytes(4, "little")
+        elif binary := re.fullmatch(r"hex(?:\(([0-9a-f]+)\))?:(.*)", raw):
+            kind = int(binary[1] or "3", 16)
+            data = bytes.fromhex(binary[2].replace(",", ""))
+        else:
+            raise ValueError(f"Unsupported registry value in {path}")
+        records.append(f"value {prefix} {name.encode().hex() or '-'} {kind} {data.hex() or '-'}\n")
+    return "".join(records)
+
+
 def scratch(game, overlay):
     """Populate only a new, private game directory. Apply the recording's starting saves."""
     game.mkdir()
@@ -178,10 +220,11 @@ def scratch(game, overlay):
         else:
             shutil.copytree(src, game / name)
     for p in GAME_DIR.iterdir():
-        if p.is_file() and not p.name.startswith("."):
+        if p.is_file() and not p.name.startswith(".") and p.name.casefold() != "bw1-registry.txt":
             shutil.copy2(p, game / p.name)
     (game / "Profiles").mkdir()
-    for name in ("bw1-registry.txt", "MemoryLeaks.txt", "inetlog.txt"):
+    (game / "bw1-registry.txt").write_text(native_registry(overlay))
+    for name in ("MemoryLeaks.txt", "inetlog.txt"):
         (game / name).touch(exist_ok=True)
     index = overlay / "overlay.json"
     if not index.exists():
