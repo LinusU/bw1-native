@@ -13,6 +13,18 @@
 #include "Black/Interface.h"
 #include "Black/alexmfc.h"
 #include "Black/Game.h"
+#include "Black/HelpDudeControl.h"
+#include "Black/MultiMapFixed.h"
+#include "Lionhead/LH3DLib/development/CheveauxDeFeu.h"
+#include "Black/Field.h"
+#include "Black/FieldTypeInfo.h"
+#include "Black/Intro.h"
+#include "Black/PotInfo.h"
+#include "Black/TownDesireInfo.h"
+#include "Black/TownDesireFlags.h"
+#include "Black/Whale.h"
+#include "Lionhead/LH3DLib/development/LH3DEye.h"
+#include "Lionhead/LH3DLib/development/SuperVillager.h"
 #include "Black/HelpSystem.h"
 #include "Black/HelpText.h"
 #include "Lionhead/LH3DLib/development/LH3DAnim.h"
@@ -41,6 +53,7 @@ void Point(float* out, const LHPoint& p)
 	out[1] = p.y;
 	out[2] = p.z;
 }
+
 void Tint(float* rgb, LH3DColor c, int day)
 {
 	rgb[0] = powf(c.r / float(day >> 16), 2.2f);
@@ -158,6 +171,7 @@ bool Animated(LH3DAnimatedObject& obj, LH3DSubMesh& sm, LHMatrix* out)
 	}
 	return true;
 }
+
 void Pose(Packet& p, uint32_t id, MeshId key, LH3DMesh& mesh, LH3DObject& object)
 {
 	if (mesh.SubmeshCount < 1)
@@ -179,26 +193,132 @@ void Pose(Packet& p, uint32_t id, MeshId key, LH3DMesh& mesh, LH3DObject& object
 	Append(p.poses, matrices, n * sizeof(LHMatrix));
 	++p.header.pose_count;
 }
+// Zero is reserved for the player's hand. Other game objects have a serial
+// number that survives a save/load, including serial zero on a new land.
+uint32_t Id(const Object& obj)
+{
+	return obj.ObjectCreationIndex + 1;
+}
+
+void Emit(Packet& p, Meshes& meshes, LH3DObject& graphics, wire::Entity e)
+{
+	auto* mesh = graphics.GetMesh();
+	if (!mesh)
+		return;
+	auto key = meshes.Get(p, mesh);
+	e.mesh = key.index;
+	e.mesh_key = key.key;
+	if (graphics.IsMorphWithLand())
+		e.flags |= 1;
+	p.entities.push_back(e);
+	Pose(p, e.id, key, *mesh, graphics);
+}
+
 void Draw(Packet& p, Meshes& meshes, Object& obj)
 {
 	LH3DObject* graphics = obj.Game3dObject;
 	if (!graphics || graphics->GetDontDraw())
 		return;
-	auto* mesh = graphics->GetMesh();
-	if (!mesh)
-		return;
-	auto         key = meshes.Get(p, mesh);
 	wire::Entity e{};
-	e.serial = e.id = obj.ObjectCreationIndex;
-	e.mesh = key.index;
-	e.mesh_key = key.key;
-	e.object_type = obj.info ? obj.info->type : 0;
-	e.flags = graphics->IsMorphWithLand() ? 1 : 0;
+	e.serial = obj.ObjectCreationIndex;
+	e.id = Id(obj);
+	e.object_type = obj.info ? obj.info->type : UINT32_MAX;
 	memcpy(e.matrix, graphics->matrix.m, sizeof(e.matrix));
 	e.cut = 1;
-	p.entities.push_back(e);
-	Pose(p, e.id, key, *mesh, *graphics);
+	// A building site is clipped at the built fraction of the full mesh.
+	if (obj.IsFixed())
+	{
+		if (auto* building = dynamic_cast<MultiMapFixed*>(&obj); building && building->building_site)
+			e.cut = std::clamp(building->PercentBuilt, 0.f, 1.f);
+	}
+	// These draw methods temporarily change the model before restoring it.
+	if (obj.IsField())
+	{
+		auto& f = static_cast<Field&>(obj);
+		if (!f.type_info || f.Ripeness < f.type_info->SproutedRipeness * .25f ||
+		    f.FoodAmount < GPotInfo::GetInfo()[POT_INFO_HAND_FOOD].StartMultiPickupAmount)
+			return;
+		e.sink = std::clamp(f.GrowthZoomer.CurrentValue, -.8f, 0.f);
+	}
+	if (obj.IsTownDesireFlag())
+	{
+		auto& flag = static_cast<TownDesireFlags&>(obj);
+		if (!flag.ParentTown.Get() || !flag.IsShowing())
+			return;
+		float start = flag.GetDesireInfo()->ShowsAfterPercent;
+		float full = (1 - start) * .2f;
+		if (flag.HeightZoomer.CurrentValue < full && full > start)
+		{
+			float ratio = (flag.HeightZoomer.CurrentValue - start) / (full - start);
+			for (int i = 0; i < 9; i++)
+				e.matrix[i] *= ratio;
+		}
+	}
+	Emit(p, meshes, *graphics, e);
 }
+
+bool Listed(Packet& p, const Object& obj)
+{
+	return std::any_of(p.entities.begin(), p.entities.end(), [&](const auto& e) { return e.id == Id(obj); });
+}
+
+// The family, eyes and hand in the introduction are drawn separately from
+// the landscape, even when the ordinary draw list is empty.
+void Specials(Packet& p, Meshes& meshes, GGame& game)
+{
+	FOREACH_LH_LIST_HEAD(Whale, w, game.GameLists.whales)
+	{
+		if (!Listed(p, *w))
+			Draw(p, meshes, *w);
+	}
+	if (auto* control = game.help_system ? game.help_system->DudeControl : nullptr)
+	{
+		for (int i = 0; i < HELPDUDE_LAST; i++)
+		{
+			auto* advisor = control->Dudes[i];
+			if (!advisor || control->States[i] == HELPDUDE_CONTROL_STATE_HOME || !advisor->Object)
+				continue;
+			auto& g = *advisor->Object;
+			if (auto* mesh = g.GetMesh())
+				Pose(p, 0xc0000000u + i, meshes.Get(p, mesh), *mesh, g);
+		}
+	}
+	if (Intro::FireBall && Intro::FireBall->State != CHEVEAUX_DE_FEU_STATE_GONE)
+	{
+		p.glows.resize(3);
+		Point(p.glows.data(), Intro::FireBall->Pos);
+	}
+	auto part = [&](LH3DObject* g, uint32_t id, bool eye) {
+		if (!g)
+			return;
+		wire::Entity e{};
+		e.id = id;
+		e.serial = id;
+		e.cut = 1;
+		e.object_type = UINT32_MAX;
+		if (eye)
+		{
+			e.flags = 2;
+			e.colour = g->color;
+		}
+		memcpy(e.matrix, g->matrix.m, sizeof(e.matrix));
+		Emit(p, meshes, *g, e);
+	};
+	if (Intro::HandActivated)
+		part(Intro::Hand, 0x80000000u, false);
+	for (auto* v = SuperVillager::g_first; v; v = v->Next)
+	{
+		auto* obj = dynamic_cast<Object*>(static_cast<GameThingWithPos*>(v->UserData));
+		if (!obj)
+			continue;
+		if (!Listed(p, *obj))
+			part(v->Object, Id(*obj), false);
+		if (v->Eyes)
+			for (int i = 0; i < LH3D_EYE_PART_COUNT; i++)
+				part(v->Eyes->Parts[i], 0x80000000u | (Id(*obj) << 3) | uint32_t(i + 1), true);
+	}
+}
+
 void Hand(Packet& p, Meshes& meshes, GGame& game)
 {
 	if (game.PlayerIndex >= std::size(game.players) || game.MyNetworkPlayerID >= MAX_PLAYER_INTERFACES)
@@ -223,8 +343,8 @@ void Hand(Packet& p, Meshes& meshes, GGame& game)
 	}
 	if (auto* held = hand->HeldObject)
 	{
-		h.held = held->ObjectCreationIndex;
-		if (std::none_of(p.entities.begin(), p.entities.end(), [&](const auto& e) { return e.id == h.held; }))
+		h.held = Id(*held);
+		if (!Listed(p, *held))
 			Draw(p, meshes, *held);
 	}
 }
@@ -245,6 +365,7 @@ template <size_t N> void Text(uint16_t (&out)[N], const wchar_t* s)
 			out[pos++] = *s++;
 	}
 }
+
 void Hud(Packet& p, GGame& game)
 {
 	auto& h = p.header;
@@ -390,16 +511,23 @@ void Camera(GCamera& camera, LHPoint& origin, LHPoint& focus)
 	camera.CameraHeadingZoomer.SetPosition(focus);
 	link.applied = step.sample;
 }
-void Snapshot(Packet& p, const wire::Step&)
+
+void Snapshot(Packet& p, const wire::Step& request)
 {
 	static Meshes meshes;
 	meshes.Update();
 	auto* game = GGame::g_game;
 	if (!game || !LH3DMesh::g_pack)
+	{
+		linkState.serial = 0;
 		return;
+	}
 	auto& h = p.header;
 	h.flags |= 2;
-	linkState.Write(h);
+	if (request.flags & 8)
+		linkState.Write(h);
+	else
+		linkState.serial = 0;
 	snprintf(h.land, sizeof(h.land), "%s", GLandscape::Filename);
 	auto& cam = LH3DTech::g_camera;
 	Point(h.eye, cam.pos);
@@ -417,15 +545,18 @@ void Snapshot(Packet& p, const wire::Step&)
 	for (int i = 0; i < GLandscape::DrawObjectCount; i++)
 		if (GLandscape::DrawObjectActive[i] && GLandscape::DrawObjects[i])
 			Draw(p, meshes, *GLandscape::DrawObjects[i]);
+	Specials(p, meshes, *game);
 	Hand(p, meshes, *game);
 	Hud(p, *game);
 	FOREACH_LH_LIST_HEAD(Mist, m, game->GameLists.mist)
 	{
+		if (p.mists.size() >= 1024)
+			break;
 		auto* g = m->MistObject.Get();
 		if (!g || !(g->Scale > 0))
 			continue;
 		wire::Mist mist{};
-		mist.id = uint32_t(uintptr_t(m) >> 4);
+		mist.id = 1u + m->CreationIndex;
 		memcpy(mist.position, g->matrix.m + 9, sizeof(mist.position));
 		mist.radius = 20 * g->Scale;
 		mist.height = g->Flags & 2 ? g->Ratio : 1.f;
