@@ -711,8 +711,14 @@ void bw1::FrameReplay::AdvanceAudio()
 		return;
 	std::lock_guard<std::mutex> guard(mixer->lock);
 	// Subtract successive endpoints so fractional rates never drift.
-	const uint64_t frame = Frame();
-	const DWORD samples = frame * mixer->rate / hz - (frame - 1) * mixer->rate / hz;
+	auto sampleAt = [&](unsigned frame) -> uint64_t {
+		if (times.empty())
+			return uint64_t(frame) * mixer->rate / hz;
+		const auto ns = times[frame];
+		return ns / 1000000000 * mixer->rate + ns % 1000000000 * mixer->rate / 1000000000;
+	};
+	const unsigned frame = Frame();
+	const DWORD samples = sampleAt(frame) - sampleAt(frame - 1);
 	if (samples)
 	{
 		mixer->mixBuffer.resize(samples * kOutputChannels);

@@ -26,9 +26,23 @@ FrameReplay::FrameReplay(const char* path)
 		fprintf(stderr, "Invalid headless frame replay %s\n", path);
 		std::abort();
 	};
-	if (!Headless() || !(file >> magic >> limit >> hz >> doubleClicks) || magic != "BW1FRAMES1" || !limit || !hz)
+	if (!Headless() || !(file >> magic >> limit >> hz >> doubleClicks) ||
+	    (magic != "BW1FRAMES1" && magic != "BW1FRAMES2") || !limit || !hz)
 		invalid();
 	directory = std::filesystem::path(path).parent_path().string();
+	if (magic == "BW1FRAMES2")
+	{
+		// First entry is the origin. Each following time takes effect only
+		// once that presentation has completed, just like its input batch.
+		times.push_back(0);
+		for (unsigned i = 0; i < limit; ++i)
+		{
+			uint64_t ns;
+			if (!(file >> ns) || ns < times.back() || ns - times.back() > 30000000000ULL)
+				invalid();
+			times.push_back(ns);
+		}
+	}
 	Event event;
 	while (file >> std::ws && !file.eof())
 	{

@@ -268,7 +268,7 @@ FILETIME bw1::FileTimeFromUnix(time_t seconds, long nanoseconds)
 extern "C" unsigned long WINAPI GetTickCount(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
-		return replay->Nanoseconds() / 1000000;
+		return replay->TickMs();
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	// Win32 returns a DWORD that wraps every 49.7 days.
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
@@ -277,7 +277,7 @@ extern "C" unsigned long WINAPI GetTickCount(void)
 extern "C" ULONGLONG WINAPI GetTickCount64(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
-		return replay->Nanoseconds() / 1000000;
+		return replay->TickMs();
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	return static_cast<ULONGLONG>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
 }

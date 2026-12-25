@@ -172,7 +172,7 @@ void bw1::FrameReplay::DispatchTimers()
 DWORD WINAPI timeGetTime(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
-		return replay->Nanoseconds() / 1000000;
+		return replay->TickMs();
 	static const Clock::time_point start = Clock::now();
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 }

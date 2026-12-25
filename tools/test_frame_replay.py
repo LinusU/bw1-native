@@ -91,6 +91,30 @@ class FrameReplayTest(unittest.TestCase):
         self.assertEqual(seen, ["input", "run", "run", "screenshot", "input", "run"])
         settings = json.loads((self.out / "settings.json").read_text())
         self.assertEqual(settings, dict(events=[], double_clicks=True))
+        self.assertEqual((self.out / "present-ns.txt").read_text().splitlines(), ["33333333", "66666667"])
+
+    def test_reference_clock_preserves_input_slots(self):
+        path = self.out / "present-ns.txt"
+        path.write_text("190000000\n190000001\n1730000000\n")
+        times = replay.reference_clock(path, dict(frame=3, stop="exit"), 4, 30)
+        self.assertEqual(times, [190000000, 190000001, 1730000000, 1763333333])
+        recording = dict(inputs=[dict(after=2, events=[dict(type="wheel", delta=120)])],
+                         double_clicks=False, refresh_hz=30)
+        fixed, timed = self.out / "fixed", self.out / "timed"
+        replay.native_script(recording, [2], 4, fixed)
+        replay.native_script(recording, [2], 4, timed, times)
+        lines = timed.read_text().splitlines()
+        self.assertEqual(lines[0], "BW1FRAMES2 4 30 0")
+        self.assertEqual(lines[1:5], list(map(str, times)))
+        self.assertEqual(lines[5:], fixed.read_text().splitlines()[1:])
+
+    def test_invalid_reference_clock(self):
+        path = self.out / "present-ns.txt"
+        for data in (None, "", "1", "1\n0", "-1\n0", "0\n30000000001", "1\nxyz"):
+            if data is not None:
+                path.write_text(data)
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                replay.reference_clock(path, dict(frame=2, stop="limit"), 2, 30)
 
     def test_comparison(self):
         for name in ("original", "native", "diff"):
@@ -128,12 +152,14 @@ class FrameReplayTest(unittest.TestCase):
         self.assertNotEqual(expected, identity())
         (self.run / "original").mkdir()
         (self.run / "original/00000002.png").write_bytes(b"example")
+        (self.run / "original/present-ns.txt").write_text("1\n2\n3\n4\n")
         stop = dict(frame=4, stop="limit")
         (self.run / "report.json").write_text(json.dumps(dict(reference_id=expected, runs=dict(original=stop))))
         with self.assertRaises(ValueError):
             replay.reuse_original(self.run, self.out, [2], identity())
         self.assertEqual(replay.reuse_original(self.run, self.out, [2], expected), stop)
         self.assertEqual((self.out / "00000002.png").read_bytes(), b"example")
+        self.assertEqual((self.out / "present-ns.txt").read_text(), "1\n2\n3\n4\n")
 
     def test_scratch_is_private(self):
         install = self.root / "game"

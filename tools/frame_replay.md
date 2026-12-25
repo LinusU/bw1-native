@@ -13,6 +13,15 @@ native build containing the replay hooks, and a release build of Drydock with
 The reference executable is
 `../bw1-decomp/orig/BW1W120/runblack-decrypted.exe`.
 
+For movie playback, install `pkg-config` and FFmpeg development libraries
+(`libavformat`, `libavcodec`, `libavutil` and `libswscale`) before configuring
+CMake. On macOS, `brew install pkgconf ffmpeg` provides these. For a private
+FFmpeg build, set `-DCMAKE_PREFIX_PATH=/path/to/ffmpeg/prefix`. The decoder
+and demuxer must support Bink. BW1 reads movies from the game's Data folder
+and plays their music separately. A build without these libraries, or with
+`-DBW1_MOVIES=OFF`, skips movies. Input intended for an intro can then land
+on the profile dialog. Check the native log for `bink:` warnings.
+
 Run from the root of bw1-native. Use a fresh destination for each command.
 
 ```sh
@@ -49,6 +58,30 @@ images, stop reasons and frame counts. See `native/result.json` and
 .venv/bin/python tools/frame_replay.py compare "$rec" "local/recheck-$run" \
     --build build-frames --every 1800 --reference "local/frame-comparisons/$run"
 ```
+
+### Comparing simulation clocks
+
+The default native clock uses the nominal refresh rate. To include loading
+pauses and movie pacing, add `--reference-clock` to `compare`. This runs
+the original first, recording its virtual time at each presentation in
+`original/present-ns.txt`. A comparison made with this tool also saves those
+times in fixed-rate mode, so both modes can reuse the same original run.
+
+```sh
+.venv/bin/python tools/frame_replay.py compare "$rec" "local/clock-$run" \
+    --build build-frames --every 1800 --reference-clock \
+    --reference "local/frame-comparisons/$run"
+```
+
+Omit `--reference` if an older comparison lacks timestamps. The file from
+extraction describes the earlier timed input, whose presentation times may
+change after input coalescing. It cannot replace this reference clock.
+The native runner uses the timestamp of each completed frame for timers,
+workers and the audio mixer. The Win32 tick counters follow Drydock's
+initial uptime of 600 seconds and its 10 ms timer period. If the original
+exits early, any remaining native frames advance at the nominal rate.
+Both modes keep the exact same input and capture slots. A closer match
+in game turns can still produce different camera paths or script decisions.
 
 A score of zero means identical RGB pixels. The score is the root mean square
 of all RGB channel differences divided by 255. Alpha is ignored. Images of
@@ -100,11 +133,14 @@ Coalescing removes sub-frame paths and can change gameplay even on the
 original. The frame-based original is the comparison reference.
 
 The native runner translates batches into a private `input.txt` stream for
-`BW1_FRAME_REPLAY`. In headless replay mode, the native game derives tick,
-performance-counter and input message times from completed presentations
-and the recorded refresh rate. Repeated input polls cannot replay a batch
-twice. The renderer reads back the requested images before advancing the
-counter. At the limit the runner stops without requesting a save.
+`BW1_FRAME_REPLAY`. `BW1FRAMES1` uses the recorded refresh rate. With
+`--reference-clock`, `BW1FRAMES2` includes one nanosecond timestamp per
+presentation before the capture and input records. Repeated input polls
+cannot replay a batch twice. The headless game keeps its own cursor and
+ignores physical keyboard and pointer events. Setting, capturing or hiding
+the virtual cursor leaves the desktop pointer alone. The renderer reads
+back requested images before advancing the counter. At the limit the runner
+stops without requesting a save.
 
 On each native replay presentation the software mixer renders the elapsed
 samples, multimedia timers deliver due callbacks, and ready game workers

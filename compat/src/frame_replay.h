@@ -24,7 +24,21 @@ public:
 	void Presented();
 	unsigned Frame() const { return frame.load(); }
 
-	uint64_t Nanoseconds() const { return (uint64_t)Frame() * 1000000000 / hz; }
+	uint64_t Nanoseconds() const
+	{
+		const auto n = Frame();
+		return times.empty() ? uint64_t(n) * 1000000000 / hz : times[n];
+	}
+	uint64_t TickMs() const
+	{
+		// Drydock starts at ten minutes of uptime with a 10 ms timer period.
+		// Preserve the original fixed-rate clock for standalone recordings.
+		const auto ns = Nanoseconds();
+		// Drydock schedules refreshes in whole nanoseconds. A nominal
+		// 100 ms boundary can arrive at 99,999,999 ns. Round to the
+		// nearest millisecond before applying the guest tick period.
+		return times.empty() ? ns / 1000000 : 600000 + (ns + 500000) / 10000000 * 10;
+	}
 	unsigned limit, hz;
 	bool doubleClicks;
 	std::vector<Event> events;
@@ -36,6 +50,7 @@ private:
 	void DispatchWorkers();
 	std::atomic<unsigned> frame{0};
 	std::vector<unsigned> captures;
+	std::vector<uint64_t> times;
 	std::string directory;
 };
 } // namespace bw1

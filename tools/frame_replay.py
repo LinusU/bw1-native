@@ -149,7 +149,8 @@ def original(recording, folder, out, captures, limit, exe):
     seed = out / "settings.json"
     seed.write_text(json.dumps(dict(double_clicks=recording["double_clicks"], events=[])))
     inputs = {x["after"]: x["events"] for x in recording["inputs"]}
-    with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed) as call:
+    with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed) as call, \
+            (out / "present-ns.txt").open("x") as times:
         frame = 0
         while frame < limit:
             if frame in inputs:
@@ -158,6 +159,7 @@ def original(recording, folder, out, captures, limit, exe):
             if ns is None:
                 break
             frame += 1
+            print(ns, file=times)
             if frame in captures:
                 call("screenshot", path=str(out / f"{frame:08d}.png"))
                 print(f"Original: frame {frame}, {ns/1e9:.2f}s", flush=True)
@@ -265,9 +267,31 @@ def scratch(game, overlay):
             shutil.copy2(overlay / "files" / key.encode().hex(), target)
 
 
-def native_script(recording, captures, limit, path):
+def reference_clock(path, stop, limit, hz):
+    """Use only the original's frame replay times, never the pre-conversion timeline."""
+    if not path.is_file():
+        raise ValueError("Reference has no presentation times. Run compare again without --reference.")
+    times = [int(value) for value in path.read_text().splitlines()]
+    if not times or len(times) != stop["frame"] or len(times) > limit:
+        raise ValueError("Reference clock length disagrees with the original replay")
+    previous = 0
+    for ns in times:
+        if not 0 <= ns - previous <= 30_000_000_000:
+            raise ValueError("Invalid reference clock interval")
+        previous = ns
+    # A natural exit can fall just short of the requested limit. No later
+    # original timestamps exist, so let native finish at the nominal rate.
+    times.extend(previous + n * 1_000_000_000 // hz for n in range(1, limit - len(times) + 1))
+    return times
+
+
+def native_script(recording, captures, limit, path, times=None):
     with path.open("x") as stream:
-        print("BW1FRAMES1", limit, recording["refresh_hz"], int(recording["double_clicks"]), file=stream)
+        version = "BW1FRAMES1" if times is None else "BW1FRAMES2"
+        print(version, limit, recording["refresh_hz"], int(recording["double_clicks"]), file=stream)
+        if times is not None:
+            for ns in times:
+                print(ns, file=stream)
         for frame in captures:
             print(frame, "capture 0 0 0 0", file=stream)
         for slot in recording["inputs"]:
@@ -292,9 +316,9 @@ def native_script(recording, captures, limit, path):
                 print(slot["after"], args[0], *map(int, args[1:]), *([0] * (5 - len(args))), file=stream)
 
 
-def native(recording, folder, out, captures, limit, build, timeout, *, trace=False):
+def native(recording, folder, out, captures, limit, build, timeout, *, trace=False, times=None):
     script = out / "input.txt"
-    native_script(recording, captures, limit, script)
+    native_script(recording, captures, limit, script, times)
     # Give tools/run.py its own log and crash paths even when two runs share a build.
     runner = out / "runner"
     runner.mkdir()
@@ -374,19 +398,22 @@ def reuse_original(previous, out, captures, identity):
     stop = data["runs"]["original"]
     if data["reference_id"] != identity or stop["stop"] not in ("exit", "limit"):
         raise ValueError("Reference run failed or does not match the recording and capture schedule")
+    timing = previous / "original/present-ns.txt"
+    if timing.is_file():
+        shutil.copyfile(timing, out / timing.name)
     for frame in captures:
         if frame <= stop["frame"]:
             shutil.copyfile(previous / "original" / f"{frame:08d}.png", out / f"{frame:08d}.png")
     return stop
 
 
-def report(out, captures, limit, stops, identity):
+def report(out, captures, limit, stops, identity, clock="fixed"):
     (out / "diff").mkdir(exist_ok=True)
     rows = [compare_pair(out, frame) for frame in captures]
     compared = sum("rmse" in r for r in rows)
     close = sum(r["status"] == "close" for r in rows)
     complete = all(side["stop"] == "limit" for side in stops.values())
-    result = dict(reference_id=identity, limit=limit, runs=stops, requested=len(rows), compared=compared, close=close,
+    result = dict(reference_id=identity, clock=clock, limit=limit, runs=stops, requested=len(rows), compared=compared, close=close,
                   complete=complete, samples=rows)
     (out / "report.json").write_text(json.dumps(result, indent=2) + "\n")
     summary = f"{close} close pairs out of {compared} compared, {len(rows)} requested"
@@ -401,6 +428,7 @@ thead th{position:sticky;top:0;background:#15171a;padding:.7em 0}
 img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
 <h1>BW1 frame comparison</h1>""")
         page.write(f"<p>{summary}. Close means RGB RMSE ≤ 0.1.</p>")
+        page.write(f"<p>Native replay clock · {html.escape(clock)}</p>")
         for side, stop in stops.items():
             label = f"{side.capitalize()} · {stop['stop']} at {stop['frame']} / {limit}"
             page.write(f"<p>{html.escape(label)} {html.escape(stop.get('detail', ''))}</p>")
@@ -471,6 +499,8 @@ def main():
     playback.add_argument("--timeout", type=int, default=1800, help="Native wall time budget in seconds")
     compare = commands.add_parser("compare", parents=[playback], help="Replay the same frame batches on both games")
     compare.add_argument("--reference", type=Path, help="Reuse original images from an earlier comparison")
+    compare.add_argument("--reference-clock", action="store_true",
+                         help="Drive the native clock from the original's virtual time at each presentation")
     commands.add_parser("repeat", parents=[playback], help="Check pixel and script equality on two native runs")
     args = parser.parse_args()
     if args.action == "extract":
@@ -509,6 +539,12 @@ def main():
     stops = {}
     if args.reference:
         stops["original"] = reuse_original(args.reference, out / "original", captures, identity)
+    if args.reference_clock:
+        if not args.reference:
+            stops["original"] = original(recording, folder, out / "original", captures, limit, ORIGINAL)
+        times = reference_clock(out / "original/present-ns.txt", stops["original"], limit, recording["refresh_hz"])
+        stops["native"] = native(recording, folder, out / "native", captures, limit, build, args.timeout, times=times)
+        return 0 if report(out, captures, limit, stops, identity, clock="reference") else 1
     with ThreadPoolExecutor(2) as pool:
         jobs = {}
         if not args.reference:
