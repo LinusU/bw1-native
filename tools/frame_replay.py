@@ -1,0 +1,443 @@
+#!/usr/bin/env python3
+"""Convert a recorded Drydock session to presentation-indexed input and compare two replays."""
+import argparse
+import contextlib
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import html
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from PIL import Image, ImageChops, ImageStat
+
+from drydock import DRYDOCK, GAME_DIR, ROOT, RUNS
+
+ORIGINAL = ROOT.parent / "bw1-decomp/orig/BW1W120/runblack-decrypted.exe"
+
+
+@contextlib.contextmanager
+def session(work, overlay, hz, exe, timeline=None):
+    """Run on a disposable overlay. Never let a replay write to the source profile."""
+    with tempfile.TemporaryDirectory(dir=work) as temp, (work / "drydock.log").open("w") as log:
+        private = Path(temp) / "overlay"
+        shutil.copytree(overlay, private)
+        proc = subprocess.Popen([DRYDOCK, "serve", "--stdio"], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=log, text=True)
+        seq = 0
+
+        def call(method, **params):
+            nonlocal seq
+            seq += 1
+            request = dict(id=seq, method=method, params=params)
+            proc.stdin.write(json.dumps(request) + "\n")
+            proc.stdin.flush()
+            line = proc.stdout.readline()
+            if not line:
+                raise RuntimeError(f"Drydock stopped during {method}, see {log.name}")
+            reply = json.loads(line)
+            if "error" in reply or reply["id"] != seq:
+                raise RuntimeError(f"{method}: {reply}")
+            return reply["result"]
+
+        try:
+            options = {"replay_input": str(timeline)} if timeline else {}
+            call("open", exe=str(exe.resolve()), root=str(GAME_DIR.resolve()), overlay=str(private),
+                 no_persist=True, audio="discard", refresh_hz=hz, artifacts=str(work), **options)
+            yield call
+        finally:
+            if proc.poll() is None:
+                with contextlib.suppress(Exception):
+                    call("shutdown")
+            proc.stdin.close()
+            proc.stdout.close()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+def advance(call, frame, timeout=30):
+    result = call("run", frames=1, seconds=timeout)
+    if result["stop"] == {"Exited": {"code": 0}}:
+        return None
+    if result["frames_presented"] != frame or "Presented" not in result["stop"]:
+        raise RuntimeError(f"Expected presentation {frame}, got {result}")
+    return round(result["virtual_s"] * 1_000_000_000)
+
+
+def measure(run, work, exe=ORIGINAL):
+    """Measure actual presentation boundaries on the original with unmodified timed input."""
+    timeline = run / "provenance.json"
+    hz = int((run / "refresh-hz").read_text()) if (run / "refresh-hz").exists() else 60
+    stop = json.loads((run / "report.json").read_text())["virtual_s"] + 15
+    with session(work, run / "overlay-start", hz, exe, timeline) as call, \
+            (work / "present-ns.txt").open("x") as stream:
+        frame = 1
+        while True:
+            ns = advance(call, frame)
+            if ns is None:
+                break
+            if ns > stop * 1e9:
+                raise RuntimeError("The timed recording did not exit on the original")
+            print(ns, file=stream)
+            if frame % 300 == 0:
+                stream.flush()
+                print(f"{run.name}: {frame} frames, {ns / 1e9:.2f}s", flush=True)
+            frame += 1
+    print(f"{run.name}: original exited after {frame - 1} presentations", flush=True)
+
+
+def batch(events):
+    """Sample motion once, sum wheel travel, and keep ordered digital edges (including fast taps)."""
+    motion = None
+    wheel = 0
+    edges = []
+    for event in events:
+        kind = event["type"]
+        if kind == "mouse_move":
+            motion = event
+        elif kind == "mouse_rel":
+            if motion is None:
+                motion = dict(type="mouse_rel", dx=0, dy=0)
+            x, y = ("dx", "dy") if motion["type"] == "mouse_rel" else ("x", "y")
+            motion = {**motion, x: motion[x] + event["dx"], y: motion[y] + event["dy"]}
+        elif kind == "wheel":
+            wheel += event["delta"]
+        elif kind in ("key", "mouse_button", "focus"):
+            edges.append(event)
+        else:
+            raise ValueError(f"Unknown input: {event}")
+    return ([motion] if motion else []) + edges + ([dict(type="wheel", delta=wheel)] if wheel else [])
+
+
+def convert(run, work):
+    """Input slot 0 precedes the first presentation. Slot N follows presentation N."""
+    from bisect import bisect_right
+    ns = [int(s) for s in (work / "present-ns.txt").read_text().splitlines()]
+    if not ns or ns != sorted(ns):
+        raise ValueError("Invalid presentation times")
+    data = json.loads((run / "provenance.json").read_text())
+    frames = {}
+    for entry in sorted(data["input_timeline"], key=lambda e: e["at_ns"]):
+        slot = bisect_right(ns, entry["at_ns"])
+        frames.setdefault(slot, []).append(entry["ev"])
+    recording = dict(format="bw1-frames-1", refresh_hz=int((run / "refresh-hz").read_text())
+                     if (run / "refresh-hz").exists() else 60, double_clicks=data.get("double_clicks", False),
+                     frames=len(ns), inputs=[dict(after=k, events=batch(v)) for k, v in frames.items()])
+    with (work / "frames.json").open("x") as f:
+        json.dump(recording, f, separators=(",", ":"))
+    shutil.copytree(run / "overlay-start", work / "overlay-start")
+    return recording
+
+
+def capture_frames(count, interval):
+    if interval <= 0 or count <= 0:
+        raise ValueError("Frame count and interval must be positive")
+    return list(range(interval, count + 1, interval)) or [count]
+
+
+def original(recording, folder, out, captures, limit, exe):
+    # Load only the original double-click setting. All actual events come from frame slots.
+    seed = out / "settings.json"
+    seed.write_text(json.dumps(dict(double_clicks=recording["double_clicks"], events=[])))
+    inputs = {x["after"]: x["events"] for x in recording["inputs"]}
+    with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed) as call:
+        frame = 0
+        while frame < limit:
+            if frame in inputs:
+                call("input", events=inputs[frame])
+            ns = advance(call, frame + 1)
+            if ns is None:
+                break
+            frame += 1
+            if frame in captures:
+                call("screenshot", path=str(out / f"{frame:08d}.png"))
+                print(f"Original: frame {frame}, {ns/1e9:.2f}s", flush=True)
+        return dict(frame=frame, stop="limit" if frame == limit else "exit")
+
+
+def scratch(game, overlay):
+    """Populate only a new, private game directory. Apply the recording's starting saves."""
+    game.mkdir()
+    for name in ("Audio", "Online Maps", "Plug Ins"):
+        (game / name).symlink_to((GAME_DIR / name).resolve(), target_is_directory=True)
+    for name in ("Data", "Scripts"):
+        src = GAME_DIR / name
+        if src.is_symlink() or any(p.is_symlink() for p in src.rglob("*")):
+            raise ValueError(f"Refusing linked files in {src}")
+        # Clone large writable trees on APFS. Other filesystems can use normal copies.
+        if sys.platform == "darwin" and src.stat().st_dev == game.stat().st_dev:
+            subprocess.run(["cp", "-cR", src, game], check=True)
+        else:
+            shutil.copytree(src, game / name)
+    for p in GAME_DIR.iterdir():
+        if p.is_file() and not p.name.startswith("."):
+            shutil.copy2(p, game / p.name)
+    (game / "Profiles").mkdir()
+    for name in ("bw1-registry.txt", "MemoryLeaks.txt", "inetlog.txt"):
+        (game / name).touch(exist_ok=True)
+    index = overlay / "overlay.json"
+    if not index.exists():
+        return
+    entries = json.loads(index.read_text())
+    for key, entry in sorted(entries.items()):
+        if not key.startswith("C:\\GAME\\"):
+            continue
+        parts = key.split("\\")
+        if parts[2] not in ("PROFILES", "SCRIPTS", "DATA", "MEMORYLEAKS.TXT", "INETLOG.TXT", "BW1-REGISTRY.TXT"):
+            continue
+        target = game
+        for n in range(2, len(parts)):
+            meta = entries.get("\\".join(parts[:n + 1]), {})
+            name = parts[n]
+            if isinstance(meta, dict):
+                name = (meta.get("Dir") or meta.get("File") or {}).get("name", name)
+            if name in ("", ".", "..") or "/" in name or "\\" in name:
+                raise ValueError(f"Invalid overlay component {name!r}")
+            if n == 2 and name.upper() != parts[2]:
+                raise ValueError(f"Unexpected overlay root {name!r}")
+            # Most overlay paths omit metadata for existing directories such as Data/Textures.
+            if target.is_dir() and not (target / name).exists():
+                name = next((p.name for p in target.iterdir() if p.name.casefold() == name.casefold()), name)
+            target /= name
+        if not target.resolve().is_relative_to(game.resolve()) or target.is_symlink():
+            raise ValueError(f"Unsafe overlay path {key}")
+        if entry == "Deleted":
+            if target.is_dir():
+                shutil.rmtree(target)
+            elif target.is_file():
+                target.unlink()
+        elif "Dir" in entry:
+            target.mkdir(parents=True, exist_ok=True)
+        elif "File" in entry:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(overlay / "files" / key.encode().hex(), target)
+
+
+def native_script(recording, captures, limit, path):
+    with path.open("x") as stream:
+        print("BW1FRAMES1", limit, recording["refresh_hz"], int(recording["double_clicks"]), file=stream)
+        for frame in captures:
+            print(frame, "capture 0 0 0 0", file=stream)
+        for slot in recording["inputs"]:
+            if slot["after"] >= limit:
+                break
+            for event in slot["events"]:
+                match event["type"]:
+                    case "mouse_move":
+                        args = ("move", event["x"], event["y"])
+                    case "mouse_rel":
+                        args = ("relative", event["dx"], event["dy"])
+                    case "wheel":
+                        args = ("wheel", event["delta"])
+                    case "mouse_button":
+                        args = ("button", event["button"], event["down"])
+                    case "focus":
+                        args = ("focus", event["active"])
+                    case "key":
+                        args = ("key", event["vk"], event["scan"], event.get("extended", False), event["down"])
+                    case _:
+                        raise ValueError(event)
+                print(slot["after"], args[0], *map(int, args[1:]), *([0] * (5 - len(args))), file=stream)
+
+
+def native(recording, folder, out, captures, limit, build, timeout):
+    script = out / "input.txt"
+    native_script(recording, captures, limit, script)
+    # Give tools/run.py its own log and crash paths even when two runs share a build.
+    runner = out / "runner"
+    runner.mkdir()
+    (runner / "blackandwhite").symlink_to((build / "blackandwhite").resolve(strict=True))
+    with tempfile.TemporaryDirectory(dir=out) as temp:
+        game = Path(temp) / "game"
+        scratch(game, folder / "overlay-start")
+        env = dict(os.environ, BW1_GAME_DIR=str(game), BW1_REGISTRY_FILE=str(game / "bw1-registry.txt"),
+                   BW1_FRAME_REPLAY=str(script), BW1_HEADLESS="1", SDL_AUDIO_DRIVER="dummy")
+        env.pop("BW1_INPUT_SCRIPT", None)
+        cmd = [sys.executable, ROOT / "tools/run.py", "--build", runner, "--game-dir", game,
+               "--timeout", str(timeout), "--json"]
+        result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True, env=env)
+        (out / "result.json").write_text(result.stdout)
+        info = json.loads(result.stdout)
+        print(f"Native: {info['outcome']}, {info['seconds']}s. Log: {info['log']}", flush=True)
+        log = Path(info["log"]).read_text(errors="replace")
+        if "bw1-frame: frame limit reached" in log and info["outcome"] == "EXIT":
+            return dict(frame=limit, stop="limit")
+        match = re.search(r"bw1-frame: exited at (\d+)", log)
+        if match and info["outcome"] == "EXIT":
+            return dict(frame=int(match[1]), stop="exit")
+        return dict(frame=None, stop="error", detail=info["detail"] or info["outcome"])
+
+
+def load_recording(folder):
+    data = json.loads((folder / "frames.json").read_text())
+    if data["format"] != "bw1-frames-1" or type(data["double_clicks"]) is not bool:
+        raise ValueError("Unsupported recording")
+    for field in ("refresh_hz", "frames"):
+        if type(data[field]) is not int or not 1 <= data[field] <= 0xffffffff:
+            raise ValueError(f"Invalid {field}")
+    last = -1
+    for slot in data["inputs"]:
+        frame = slot["after"]
+        if type(frame) is not int or not last < frame <= data["frames"]:
+            raise ValueError(f"Duplicate, unordered or out-of-range slot {frame}")
+        if batch(slot["events"]) != slot["events"]:
+            raise ValueError(f"Expected coalesced input at frame {frame}")
+        last = frame
+    return data
+
+
+def compare_pair(out, frame):
+    paths = [out / side / f"{frame:08d}.png" for side in ("original", "native")]
+    missing = [p.parent.name for p in paths if not p.is_file()]
+    if missing:
+        return dict(frame=frame, status="missing", missing=missing)
+    try:
+        with Image.open(paths[0]) as a, Image.open(paths[1]) as b:
+            if a.size != b.size:
+                return dict(frame=frame, status="size mismatch", sizes=[a.size, b.size])
+            diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB"))
+    except OSError as exc:
+        return dict(frame=frame, status="unreadable", detail=str(exc))
+    rmse = (sum(x*x for x in ImageStat.Stat(diff).rms) / 3) ** 0.5 / 255
+    diff.save(out / "diff" / paths[0].name)
+    return dict(frame=frame, status="different" if rmse > 0.1 else "close", rmse=rmse)
+
+
+def reference_id(folder, captures, limit, exe=ORIGINAL):
+    """Identify the input, starting saves, reference executable and capture schedule."""
+    digest = hashlib.sha256(json.dumps([limit, captures]).encode())
+    overlay = folder / "overlay-start"
+    paths = [exe, folder / "frames.json"] + sorted(p for p in overlay.rglob("*") if p.is_file())
+    for path in paths:
+        name = path.relative_to(folder) if path != exe else path.name
+        digest.update(str(name).encode() + b"\0")
+        digest.update(hashlib.sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def reuse_original(previous, out, captures, identity):
+    data = json.loads((previous / "report.json").read_text())
+    stop = data["runs"]["original"]
+    if data["reference_id"] != identity or stop["stop"] not in ("exit", "limit"):
+        raise ValueError("Reference run failed or does not match the recording and capture schedule")
+    for frame in captures:
+        if frame <= stop["frame"]:
+            shutil.copyfile(previous / "original" / f"{frame:08d}.png", out / f"{frame:08d}.png")
+    return stop
+
+
+def report(out, captures, limit, stops, identity):
+    (out / "diff").mkdir(exist_ok=True)
+    rows = [compare_pair(out, frame) for frame in captures]
+    compared = sum("rmse" in r for r in rows)
+    close = sum(r["status"] == "close" for r in rows)
+    complete = all(side["stop"] == "limit" for side in stops.values())
+    result = dict(reference_id=identity, limit=limit, runs=stops, requested=len(rows), compared=compared, close=close,
+                  complete=complete, samples=rows)
+    (out / "report.json").write_text(json.dumps(result, indent=2) + "\n")
+    summary = f"{close} close pairs out of {compared} compared, {len(rows)} requested"
+    print(summary, flush=True)
+    for side, stop in stops.items():
+        print(f"{side}: {stop['stop']} at {stop['frame']} of {limit}", flush=True)
+    with (out / "index.html").open("w") as page:
+        page.write("""<!doctype html><meta charset="utf-8"><title>BW1 frame comparison</title>
+<style>body{background:#15171a;color:#eee;font:16px system-ui;margin:2em}
+table{width:100%;border-spacing:8px;table-layout:fixed}td,th{text-align:left}
+thead th{position:sticky;top:0;background:#15171a;padding:.7em 0}
+img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
+<h1>BW1 frame comparison</h1>""")
+        page.write(f"<p>{summary}. Close means RGB RMSE ≤ 0.1.</p>")
+        for side, stop in stops.items():
+            label = f"{side.capitalize()} · {stop['stop']} at {stop['frame']} / {limit}"
+            page.write(f"<p>{html.escape(label)} {html.escape(stop.get('detail', ''))}</p>")
+        page.write('<table><thead><tr><th>Original</th><th>Native</th><th>Absolute difference</th></tr></thead>')
+        for row in rows:
+            frame = row["frame"]
+            score = f" · RMSE {row['rmse']:.4f}" if "rmse" in row else ""
+            page.write(f'<tr><th colspan="3" class="{row["status"]}">Frame {frame} · {row["status"]}{score}</th></tr><tr>')
+            for side in ("original", "native", "diff"):
+                src = f"{side}/{frame:08d}.png"
+                image = f'<a href="{src}"><img loading="lazy" src="{src}" alt="{side}"></a>'
+                page.write("<td>" + (image if (out / src).is_file() else "Unavailable") + "</td>")
+            page.write("</tr>")
+        page.write("</table>")
+    print(out / "index.html", flush=True)
+    return complete and close == len(rows)
+
+
+def new_folder(path, source):
+    path = path.resolve()
+    for protected in (GAME_DIR, RUNS, ROOT / "local/play", source):
+        if path.is_relative_to(protected.resolve()):
+            raise ValueError(f"Use a new output directory outside {protected}")
+    path.mkdir(parents=True)
+    return path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    extract = commands.add_parser("extract", help="Measure the original playing a timed run")
+    extract.add_argument("run", help="Run ID in local/runs")
+    extract.add_argument("recording", type=Path, help="New directory for the recording")
+    compare = commands.add_parser("compare", help="Replay the same frame batches on both games")
+    compare.add_argument("recording", type=Path)
+    compare.add_argument("output", type=Path, help="New directory for captures, logs and reports")
+    compare.add_argument("--every", type=int, default=1800, help="Presentation interval (default 1800)")
+    compare.add_argument("--limit", type=int, help="Stop after this many frames")
+    compare.add_argument("--build", type=Path, default=ROOT / "build")
+    compare.add_argument("--reference", type=Path, help="Reuse original images from an earlier comparison")
+    compare.add_argument("--timeout", type=int, default=1800, help="Native wall time budget in seconds")
+    args = parser.parse_args()
+    if args.action == "extract":
+        run = (RUNS / args.run).resolve(strict=True)
+        if run.parent != RUNS.resolve() or not (run / "provenance.json").is_file():
+            raise ValueError("Expected a recorded session under local/runs")
+        folder = new_folder(args.recording, run)
+        measure(run, folder)
+        recording = convert(run, folder)
+        print(f"{recording['frames']} frames, {len(recording['inputs'])} input batches in {folder}")
+        return 0
+
+    folder = args.recording.resolve(strict=True)
+    recording = load_recording(folder)
+    limit = args.limit if args.limit is not None else recording["frames"]
+    if limit > recording["frames"] or args.timeout <= 0:
+        raise ValueError("Limit exceeds recording length or timeout is non-positive")
+    captures = capture_frames(limit, args.every)
+    build = args.build.resolve(strict=True)
+    (build / "blackandwhite").resolve(strict=True)
+    identity = reference_id(folder, captures, limit)
+    out = new_folder(args.output, folder)
+    for side in ("original", "native"):
+        (out / side).mkdir()
+    stops = {}
+    if args.reference:
+        stops["original"] = reuse_original(args.reference, out / "original", captures, identity)
+    with ThreadPoolExecutor(2) as pool:
+        jobs = {}
+        if not args.reference:
+            jobs["original"] = pool.submit(original, recording, folder, out / "original", captures, limit, ORIGINAL)
+        jobs["native"] = pool.submit(native, recording, folder, out / "native", captures, limit, build, args.timeout)
+        for side, job in jobs.items():
+            try:
+                stops[side] = job.result()
+            except Exception as exc:
+                print(f"{side}: {exc}", file=sys.stderr)
+                stops[side] = dict(frame=None, stop="error", detail=str(exc))
+    return 0 if report(out, captures, limit, stops, identity) else 1
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, KeyError, OSError, RuntimeError, subprocess.SubprocessError) as error:
+        sys.exit(str(error))

@@ -1,0 +1,168 @@
+"""Frame recording tests using a simulated Drydock connection and small RGB images."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from PIL import Image
+
+import frame_replay as replay
+
+
+class FrameReplayTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.run = self.root / "source"
+        self.out = self.root / "output"
+        self.out.mkdir()
+        (self.run / "overlay-start").mkdir(parents=True)
+        (self.run / "overlay-start" / "test").write_text("unchanged")
+
+    def test_equal_boundary_and_same_frame_tap(self):
+        down = dict(type="key", vk=65, scan=30, extended=False, down=True)
+        up = dict(down, down=False)
+        motion = dict(type="mouse_move", x=1, y=2)
+        click = dict(type="mouse_button", down=True, button=0)
+        events = [(11, up), (9, motion), (10, down), (12, click), (12, dict(click, down=False))]
+        data = dict(input_timeline=[dict(at_ns=t, ev=e) for t, e in events])
+        (self.run / "provenance.json").write_text(json.dumps(data))
+        (self.out / "present-ns.txt").write_text("10\n20\n30\n")
+        replay.convert(self.run, self.out)
+        recording = replay.load_recording(self.out)
+        self.assertEqual(recording["inputs"], [
+            dict(after=0, events=[motion]),
+            dict(after=1, events=[down, up, click, dict(click, down=False)]),
+        ])
+        self.assertFalse(recording["double_clicks"])
+        self.assertEqual(recording["refresh_hz"], 60)
+        self.assertEqual((self.out / "overlay-start" / "test").read_text(), "unchanged")
+        script = self.out / "input.txt"
+        replay.native_script(recording, [2], 3, script)
+        self.assertEqual(script.read_text().splitlines(), [
+            "BW1FRAMES1 3 60 0", "2 capture 0 0 0 0", "0 move 1 2 0 0",
+            "1 key 65 30 0 1", "1 key 65 30 0 0", "1 button 0 1 0 0", "1 button 0 0 0 0",
+        ])
+        recording["inputs"].append(recording["inputs"][-1])
+        (self.out / "frames.json").write_text(json.dumps(recording))
+        with self.assertRaises(ValueError):
+            replay.load_recording(self.out)
+
+    def test_motion_and_wheel(self):
+        move = dict(type="mouse_move", x=5, y=9)
+        rel = dict(type="mouse_rel", dx=2, dy=-1)
+        wheel = dict(type="wheel", delta=120)
+        self.assertEqual(replay.batch([move, wheel, rel, move, rel, wheel]),
+                         [dict(move, x=7, y=8), dict(wheel, delta=240)])
+        self.assertEqual(replay.batch([rel, rel]), [dict(rel, dx=4, dy=-2)])
+        self.assertEqual(replay.batch([wheel, dict(wheel, delta=-120)]), [])
+        with self.assertRaises(ValueError):
+            replay.batch([dict(type="unsupported")])
+
+    def test_capture_schedule(self):
+        self.assertEqual(replay.capture_frames(6218, 1800), [1800, 3600, 5400])
+        self.assertEqual(replay.capture_frames(30, 1800), [30])
+        self.assertEqual(replay.capture_frames(60, 30), [30, 60])
+        with self.assertRaises(ValueError):
+            replay.capture_frames(100, 0)
+
+    def test_original_orders_input_after_screenshot(self):
+        events = [dict(type="wheel", delta=120)]
+        seen = []
+
+        def call(method, **params):
+            seen.append(method)
+            if method == "run":
+                number = seen.count("run")
+                if number == 3:
+                    return {"stop": {"Exited": {"code": 0}}}
+                return {"stop": {"Presented": {}}, "frames_presented": number, "virtual_s": number / 30}
+            if method == "input":
+                self.assertEqual(params["events"], events)
+
+        recording = dict(inputs=[dict(after=n, events=events) for n in (0, 2)],
+                         double_clicks=True, refresh_hz=30)
+        with patch.object(replay, "session") as session:
+            session.return_value.__enter__.return_value = call
+            stop = replay.original(recording, self.run, self.out, [2], 4, replay.ORIGINAL)
+        self.assertEqual(stop, dict(frame=2, stop="exit"))
+        self.assertEqual(seen, ["input", "run", "run", "screenshot", "input", "run"])
+        settings = json.loads((self.out / "settings.json").read_text())
+        self.assertEqual(settings, dict(events=[], double_clicks=True))
+
+    def test_comparison(self):
+        for name in ("original", "native", "diff"):
+            (self.out / name).mkdir()
+        a = self.out / "original/00000001.png"
+        b = self.out / "native/00000001.png"
+        Image.new("RGB", (2, 1)).save(a)
+        self.assertEqual(replay.compare_pair(self.out, 1)["missing"], ["native"])
+        b.write_bytes(b"invalid")
+        self.assertEqual(replay.compare_pair(self.out, 1)["status"], "unreadable")
+        Image.new("RGB", (1, 1)).save(b)
+        self.assertEqual(replay.compare_pair(self.out, 1)["status"], "size mismatch")
+        Image.new("RGB", (2, 1), (255, 0, 0)).save(b)
+        row = replay.compare_pair(self.out, 1)
+        self.assertAlmostEqual(row["rmse"], (1 / 3) ** 0.5)
+        self.assertEqual(row["status"], "different")
+        Image.new("RGB", (2, 1)).save(b)
+        stops = dict(original=dict(frame=2, stop="limit"), native=dict(frame=1, stop="exit"))
+        self.assertFalse(replay.report(self.out, [1], 2, stops, "id"))
+        stops["native"] = stops["original"]
+        self.assertTrue(replay.report(self.out, [1], 2, stops, "id"))
+        self.assertFalse(replay.report(self.out, [1, 2], 2, stops, "id"))
+
+    def test_reference_identity(self):
+        (self.run / "frames.json").write_text("{}")
+        exe = self.root / "exe"
+        exe.write_bytes(b"test")
+
+        def identity(interval=2):
+            return replay.reference_id(self.run, [interval], 4, exe)
+
+        expected = identity()
+        self.assertNotEqual(expected, identity(3))
+        (self.run / "overlay-start/test").write_text("different")
+        self.assertNotEqual(expected, identity())
+        (self.run / "original").mkdir()
+        (self.run / "original/00000002.png").write_bytes(b"example")
+        stop = dict(frame=4, stop="limit")
+        (self.run / "report.json").write_text(json.dumps(dict(reference_id=expected, runs=dict(original=stop))))
+        with self.assertRaises(ValueError):
+            replay.reuse_original(self.run, self.out, [2], identity())
+        self.assertEqual(replay.reuse_original(self.run, self.out, [2], expected), stop)
+        self.assertEqual((self.out / "00000002.png").read_bytes(), b"example")
+
+    def test_scratch_is_private(self):
+        install = self.root / "game"
+        for name in ("Data", "Scripts", "Profiles"):
+            (install / name).mkdir(parents=True)
+        (install / "Profiles/save").write_text("real")
+        (install / "bw1-registry.txt").write_text("registry")
+        overlay = self.run / "overlay-start"
+        key = "C:\\GAME\\PROFILES\\SAVE"
+        index = {"C:\\GAME\\PROFILES": {"Dir": {"name": "Profiles"}}, key: {"File": {"name": "save"}}}
+        (overlay / "overlay.json").write_text(json.dumps(index))
+        (overlay / "files").mkdir()
+        save = overlay / "files" / key.encode().hex()
+        save.write_text("recorded")
+        with patch.object(replay, "GAME_DIR", install):
+            game = self.out / "game"
+            replay.scratch(game, overlay)
+            self.assertEqual((game / "Profiles/save").read_text(), "recorded")
+            (game / "Profiles/save").write_text("updated")
+            (game / "bw1-registry.txt").write_text("updated")
+            self.assertEqual(save.read_text(), "recorded")
+            self.assertEqual((install / "Profiles/save").read_text(), "real")
+            self.assertEqual((install / "bw1-registry.txt").read_text(), "registry")
+            link = self.root / "alias"
+            link.symlink_to(install, target_is_directory=True)
+            for unsafe in (link / "new", self.run / "new", self.out):
+                with self.assertRaises((ValueError, FileExistsError)):
+                    replay.new_folder(unsafe, self.run)
+            index[key]["File"]["name"] = "../outside"
+            (overlay / "overlay.json").write_text(json.dumps(index))
+            with self.assertRaises(ValueError):
+                replay.scratch(self.out / "unsafe", overlay)
