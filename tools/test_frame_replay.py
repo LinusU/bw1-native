@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -14,12 +15,91 @@ class FrameReplayTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.run = self.root / "source"
         self.out = self.root / "output"
         self.out.mkdir()
         (self.run / "overlay-start").mkdir(parents=True)
         (self.run / "overlay-start" / "test").write_text("unchanged")
+
+    def test_record_saves_starting_state_before_launch(self):
+        overlay = self.run / "overlay-start"
+        with patch.object(replay, "RECORDINGS", self.out), patch.object(replay, "OVERLAY", overlay), \
+                patch.object(replay, "ROOT", self.root), patch.object(replay.subprocess, "Popen") as launch:
+            def finish():
+                cmd = launch.call_args.args[0]
+                self.assertEqual(cmd[cmd.index("--exe") + 1], replay.ORIGINAL)
+                self.assertEqual(cmd[cmd.index("--overlay") + 1], overlay)
+                self.assertEqual(cmd[cmd.index("--record-frames") + 1], "60")
+                folder = cmd[cmd.index("--artifacts") + 1]
+                (overlay / "test").write_text("new save")
+                data = dict(format="drydock-frames-1", capture_every=60, double_clicks=True,
+                            frames=120, inputs=[], refresh_hz=30)
+                (folder / "frames.json").write_text(json.dumps(data))
+                return 0
+
+            launch.return_value.__enter__.return_value.wait.side_effect = finish
+            replay.record(SimpleNamespace(fresh=False, every=60, refresh_hz=30))
+            (self.out / "99999999-235959").mkdir()
+            recording = replay.recording_folder(Path("latest"))
+            self.assertEqual((recording / "overlay-start/test").read_text(), "unchanged")
+            self.assertEqual((overlay / "test").read_text(), "new save")
+
+    def test_live_validation_checks_unsampled_times_and_exact_rgb(self):
+        (self.run / "live").mkdir()
+        image = self.run / "live/00000001.png"
+        Image.new("RGB", (2, 1)).save(image)
+        for i, (clock, color, expected) in enumerate([
+            ("1\n2\n", (0, 0, 0), True),
+            ("1\n3\n", (0, 0, 0), False),
+            ("1\n", (0, 0, 0), False),
+            ("1\n2\n", (0, 0, 1), False),
+            ("1\n2\n", None, False),
+        ]):
+            output = self.out / str(i)
+            original = output / "original"
+            original.mkdir(parents=True)
+            (original / "present-ns.txt").write_text(clock)
+            if color:
+                Image.new("RGB", (2, 1), color).save(original / image.name)
+            result = replay.live_reference(self.run, output, [1, 2], [1])
+            self.assertEqual(result["verified"], expected)
+            self.assertEqual(result["first_clock_difference"], None if clock == "1\n2\n" else 2)
+
+    def test_compare_new_recording_uses_live_clock_and_profile(self):
+        data = dict(format="drydock-frames-1", capture_every=3, double_clicks=True, frames=5,
+                    inputs=[dict(after=2, events=[dict(type="wheel", delta=120)])], refresh_hz=30)
+        (self.run / "frames.json").write_text(json.dumps(data))
+        (self.run / "present-ns.txt").write_text("10\n20\n30\n40\n50\n")
+        (self.run / "live").mkdir()
+        (self.root / "blackandwhite").touch()
+        out = self.out / "comparison"
+
+        def capture(path):
+            for frame in (1, 3):
+                Image.new("RGB", (2, 1), (12, 45, 93)).save(path / f"{frame:08d}.png")
+
+        capture(self.run / "live")
+
+        def original(recording, folder, path, frames, limit, exe):
+            self.assertEqual((recording, folder, frames, limit), (data, self.run, [1, 3], 4))
+            (path / "present-ns.txt").write_text("10\n20\n30\n40\n")
+            capture(path)
+            return dict(frame=limit, stop="limit")
+
+        def native(recording, folder, path, frames, limit, build, timeout, *, times):
+            self.assertEqual((recording, folder, frames, limit), (data, self.run, [1, 3], 4))
+            self.assertEqual(times, [10, 20, 30, 40])
+            capture(path)
+            return dict(frame=limit, stop="limit")
+
+        argv = ["frame_replay.py", "compare", str(self.run), str(out), "--build", str(self.root), "--limit", "4"]
+        with patch("sys.argv", argv), patch.object(replay, "original", original), \
+                patch.object(replay, "native", native), patch.object(replay, "reference_id", return_value="id"):
+            self.assertEqual(replay.main(), 0)
+        report = json.loads((out / "report.json").read_text())
+        self.assertEqual(report["clock"], "recorded")
+        self.assertTrue(report["live"]["verified"])
 
     def test_equal_boundary_and_same_frame_tap(self):
         down = dict(type="key", vk=65, scan=30, extended=False, down=True)

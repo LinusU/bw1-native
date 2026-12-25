@@ -22,7 +22,53 @@ and plays their music separately. A build without these libraries, or with
 `-DBW1_MOVIES=OFF`, skips movies. Input intended for an intro can then land
 on the profile dialog. Check the native log for `bink:` warnings.
 
-Run from the root of bw1-native. Use a fresh destination for each command.
+## Record a new playthrough
+
+Build Drydock with `cargo build --release -p drydock` from its checkout.
+Check that `drydock run --help` includes `--record-frames`. From the root of
+bw1-native, run
+
+```sh
+.venv/bin/python tools/frame_replay.py record
+```
+
+This opens the original Windows game in Drydock at 30 Hz. The default profile
+is the persistent Drydock overlay in `local/runs/overlay`. Save normally in
+the game. Use `record --fresh` for a separate, initially empty profile whose
+new saves stay in the recording's `overlay-end`. Neither mode uses your native
+profile. Quit the game or close the window and wait for the terminal to print
+the saved path. A forced kill can prevent finalization.
+
+The recorder takes a screenshot on the first presentation and every 1,800
+presentations thereafter. Use `record --every 3600` for roughly two minutes
+between captures at 30 fps. Set the display rate with `--refresh-hz`. Input
+waits until the next guest presentation, which may take longer during loading.
+Use the keyboard and mouse for these recordings. The recorder disables
+automatic controller attachment.
+
+```sh
+.venv/bin/python tools/frame_replay.py compare latest
+```
+
+This runs the original and native builds headlessly on disposable copies of
+the starting overlay. It selects the latest completed recording in
+`local/frame-recordings` and creates a new report under `local/frame-comparisons`.
+You can substitute an explicit recording folder for `latest`. Live recordings
+use `build-frames/blackandwhite` if present, falling back to `build/blackandwhite`.
+Use `--build PATH` to choose another native build. No extraction step is needed.
+
+Open the printed `index.html`. The first two columns compare live captures with
+the replay of the original. The tool checks exact RGB equality at the recorded
+checkpoints and compares every presentation timestamp through the requested
+limit. It reports the first clock mismatch separately. The remaining columns
+show native and the absolute difference from the original replay. A nonzero
+exit can indicate visual differences even when both runs reached the limit.
+Adding `--every N` to the comparison adds checkpoints to the recorded set.
+Only recorded checkpoints have a live image.
+
+## Convert an older timed run
+
+Use a fresh destination for each command.
 
 ```sh
 run=20261217-101151
@@ -61,7 +107,9 @@ images, stop reasons and frame counts. See `native/result.json` and
 
 ### Comparing simulation clocks
 
-The default native clock uses the nominal refresh rate. To include loading
+For live recordings, both `compare` and `repeat` use the recorded presentation
+times by default. For converted runs, the default native clock uses the
+nominal refresh rate. To include loading
 pauses and movie pacing, add `--reference-clock` to `compare`. This runs
 the original first, recording its virtual time at each presentation in
 `original/present-ns.txt`. A comparison made with this tool also saves those
@@ -113,7 +161,8 @@ command checks fidelity against the original.
 
 ## Input and clock semantics
 
-`frames.json` stores the format tag `bw1-frames-1`, `refresh_hz`, `double_clicks`,
+`frames.json` stores the format tag `drydock-frames-1` for live recordings
+or `bw1-frames-1` for converted runs, `refresh_hz`, `double_clicks`,
 the measured `frames` count and a sparse list of `inputs`. Each occupied slot
 has one batch. For example, a click after presentation 17 can have this form.
 
@@ -122,19 +171,21 @@ has one batch. For example, a click after presentation 17 can have this form.
 ```
 
 Slot 0 precedes the first presentation. A capture of frame N is taken before
-applying slot N to the next frame. An event exactly on a boundary belongs
-to the following slot. Inputs at or beyond the stop boundary have no following
+applying slot N to the next frame. Live recording starts with slot 1 and
+stores its capture interval in `capture_every`. In converted recordings,
+an event exactly on a boundary belongs to the following slot.
+Inputs at or beyond the stop boundary have no following
 frame to affect. Frames with no input retain the prior button and key state.
 
 Each batch contains at most one final pointer position or accumulated relative
 move, ordered button and key changes (including a press and release in the
 same frame), and one summed wheel delta. Focus events are informational.
-Coalescing removes sub-frame paths and can change gameplay even on the
-original. The frame-based original is the comparison reference.
+Live recording delivers the same batches during play and replay. Converting
+old runs removes sub-frame paths after the fact and can change gameplay.
 
 The native runner translates batches into a private `input.txt` stream for
-`BW1_FRAME_REPLAY`. `BW1FRAMES1` uses the recorded refresh rate. With
-`--reference-clock`, `BW1FRAMES2` includes one nanosecond timestamp per
+`BW1_FRAME_REPLAY`. `BW1FRAMES1` uses the recorded refresh rate. For live
+recordings or with `--reference-clock`, `BW1FRAMES2` includes one nanosecond timestamp per
 presentation before the capture and input records. Repeated input polls
 cannot replay a batch twice. The headless game keeps its own cursor and
 ignores physical keyboard and pointer events. Setting, capturing or hiding

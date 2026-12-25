@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a recorded Drydock session to presentation-indexed input and compare two replays."""
+"""Record live Drydock input at presentation boundaries or compare frame recordings."""
 import argparse
 import contextlib
 from concurrent.futures import ThreadPoolExecutor
@@ -14,12 +14,49 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 from PIL import Image, ImageChops, ImageStat
 
-from drydock import DRYDOCK, GAME_DIR, ROOT, RUNS
+from drydock import DRYDOCK, GAME_DIR, OVERLAY, ROOT, RUNS
 
 ORIGINAL = ROOT.parent / "bw1-decomp/orig/BW1W120/runblack-decrypted.exe"
+RECORDINGS = ROOT / "local/frame-recordings"
+
+
+def record(args):
+    if not 1 <= args.refresh_hz <= 240 or args.every <= 0:
+        raise ValueError("Expected 1–240 Hz and a positive capture interval")
+    folder = RECORDINGS / time.strftime("%Y%m%d-%H%M%S")
+    folder.mkdir(parents=True)
+    overlay = folder / "overlay-end" if args.fresh else OVERLAY
+    overlay.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(overlay, folder / "overlay-start")
+    print(f"Recording in {folder}\nSaves in {overlay}", flush=True)
+    cmd = [DRYDOCK, "run", "--mode", "play", "--pacing", "realtime", "--exe", ORIGINAL,
+           "--root", GAME_DIR, "--overlay", overlay, "--artifacts", folder,
+           "--refresh-hz", str(args.refresh_hz), "--record-frames", str(args.every)]
+    with subprocess.Popen(cmd) as proc:
+        while True:
+            try:
+                status = proc.wait()
+                break
+            except KeyboardInterrupt:
+                print("Waiting for Drydock to save the recording…", flush=True)
+    if status or not (folder / "frames.json").is_file():
+        raise RuntimeError(f"Drydock did not finish recording. Check {folder}")
+    data = load_recording(folder)
+    print(f"Saved {data['frames']} frames and {len(data['inputs'])} batches in {folder}")
+    print(f"Compare with .venv/bin/python tools/frame_replay.py compare {folder.relative_to(ROOT)}")
+
+
+def recording_folder(path):
+    if path == Path("latest"):
+        manifests = sorted(RECORDINGS.glob("????????-??????/frames.json"))
+        if not manifests:
+            raise ValueError("No completed frame recordings")
+        return manifests[-1].parent
+    return path.resolve(strict=True)
 
 
 @contextlib.contextmanager
@@ -348,7 +385,7 @@ def native(recording, folder, out, captures, limit, build, timeout, *, trace=Fal
 
 def load_recording(folder):
     data = json.loads((folder / "frames.json").read_text())
-    if data["format"] != "bw1-frames-1" or type(data["double_clicks"]) is not bool:
+    if data["format"] not in ("bw1-frames-1", "drydock-frames-1") or type(data["double_clicks"]) is not bool:
         raise ValueError("Unsupported recording")
     for field in ("refresh_hz", "frames"):
         if type(data[field]) is not int or not 1 <= data[field] <= 0xffffffff:
@@ -407,7 +444,30 @@ def reuse_original(previous, out, captures, identity):
     return stop
 
 
-def report(out, captures, limit, stops, identity, clock="fixed"):
+def live_reference(folder, out, times, frames):
+    """Compare the original replay with exactly what Drydock recorded during play."""
+    (out / "live").mkdir()
+    path = out / "original/present-ns.txt"
+    replayed = [int(x) for x in path.read_text().splitlines()] if path.exists() else []
+    first = next((i for i, (a, b) in enumerate(zip_longest(times, replayed), 1) if a != b), None)
+    status = {}
+    for frame in frames:
+        name = f"{frame:08d}.png"
+        live, original = folder / "live" / name, out / "original" / name
+        if live.is_file():
+            shutil.copyfile(live, out / "live" / name)
+        try:
+            with Image.open(live) as a, Image.open(original) as b:
+                equal = a.size == b.size and not ImageChops.difference(a.convert("RGB"), b.convert("RGB")).getbbox()
+            status[frame] = "identical" if equal else "different"
+        except OSError:
+            status[frame] = "missing or unreadable"
+    matches = sum(v == "identical" for v in status.values())
+    return dict(first_clock_difference=first, identical=matches, requested=len(frames),
+                verified=first is None and matches == len(frames), images=status)
+
+
+def report(out, captures, limit, stops, identity, clock="fixed", live=None):
     (out / "diff").mkdir(exist_ok=True)
     rows = [compare_pair(out, frame) for frame in captures]
     compared = sum("rmse" in r for r in rows)
@@ -415,6 +475,12 @@ def report(out, captures, limit, stops, identity, clock="fixed"):
     complete = all(side["stop"] == "limit" for side in stops.values())
     result = dict(reference_id=identity, clock=clock, limit=limit, runs=stops, requested=len(rows), compared=compared, close=close,
                   complete=complete, samples=rows)
+    if live:
+        result["live"] = live
+        timing = (f"First timestamp difference at frame {live['first_clock_difference']}"
+                  if live["first_clock_difference"] else f"All {limit} timestamps match")
+        verification = f"Live vs original replay · {live['identical']}/{live['requested']} RGB captures identical. {timing}."
+        print(verification, flush=True)
     (out / "report.json").write_text(json.dumps(result, indent=2) + "\n")
     summary = f"{close} close pairs out of {compared} compared, {len(rows)} requested"
     print(summary, flush=True)
@@ -432,19 +498,25 @@ img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
         for side, stop in stops.items():
             label = f"{side.capitalize()} · {stop['stop']} at {stop['frame']} / {limit}"
             page.write(f"<p>{html.escape(label)} {html.escape(stop.get('detail', ''))}</p>")
-        page.write('<table><thead><tr><th>Original</th><th>Native</th><th>Absolute difference</th></tr></thead>')
+        columns = {"original": "Original replay", "native": "Native", "diff": "Absolute difference"}
+        if live:
+            page.write(f"<p>{verification}</p>")
+            columns = {"live": "Recorded original", **columns}
+        page.write("<table><thead><tr>" + "".join(f"<th>{label}</th>" for label in columns.values()) + "</tr></thead>")
         for row in rows:
             frame = row["frame"]
             score = f" · RMSE {row['rmse']:.4f}" if "rmse" in row else ""
-            page.write(f'<tr><th colspan="3" class="{row["status"]}">Frame {frame} · {row["status"]}{score}</th></tr><tr>')
-            for side in ("original", "native", "diff"):
+            if live and frame in live["images"]:
+                score += f" · Live vs original replay · {live['images'][frame]}"
+            page.write(f'<tr><th colspan="{len(columns)}" class="{row["status"]}">Frame {frame} · {row["status"]}{score}</th></tr><tr>')
+            for side in columns:
                 src = f"{side}/{frame:08d}.png"
                 image = f'<a href="{src}"><img loading="lazy" src="{src}" alt="{side}"></a>'
                 page.write("<td>" + (image if (out / src).is_file() else "Unavailable") + "</td>")
             page.write("</tr>")
         page.write("</table>")
     print(out / "index.html", flush=True)
-    return complete and close == len(rows)
+    return complete and close == len(rows) and (live is None or live["verified"])
 
 
 def new_folder(path, source):
@@ -487,15 +559,19 @@ def check_repeat(first, second, captures, stops):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
+    play = commands.add_parser("record", help="Play the original in Drydock with input batched at each presentation")
+    play.add_argument("--refresh-hz", type=int, default=30)
+    play.add_argument("--every", type=int, default=1800, help="Capture frame one and every Nth frame")
+    play.add_argument("--fresh", action="store_true", help="Start a separate profile saved under the recording")
     extract = commands.add_parser("extract", help="Measure the original playing a timed run")
     extract.add_argument("run", help="Run ID in local/runs")
     extract.add_argument("recording", type=Path, help="New directory for the recording")
     playback = argparse.ArgumentParser(add_help=False)
-    playback.add_argument("recording", type=Path)
-    playback.add_argument("output", type=Path, help="New directory for captures, logs and reports")
-    playback.add_argument("--every", type=int, default=1800, help="Presentation interval (default 1800)")
+    playback.add_argument("recording", type=Path, help="Recording directory or latest")
+    playback.add_argument("output", type=Path, nargs="?", help="New directory for captures, logs and reports")
+    playback.add_argument("--every", type=int, help="Capture interval (defaults to the recording's interval or 1800)")
     playback.add_argument("--limit", type=int, help="Stop after this many frames")
-    playback.add_argument("--build", type=Path, default=ROOT / "build")
+    playback.add_argument("--build", type=Path, help="Native build directory (live recordings prefer build-frames)")
     playback.add_argument("--timeout", type=int, default=1800, help="Native wall time budget in seconds")
     compare = commands.add_parser("compare", parents=[playback], help="Replay the same frame batches on both games")
     compare.add_argument("--reference", type=Path, help="Reuse original images from an earlier comparison")
@@ -503,6 +579,9 @@ def main():
                          help="Drive the native clock from the original's virtual time at each presentation")
     commands.add_parser("repeat", parents=[playback], help="Check pixel and script equality on two native runs")
     args = parser.parse_args()
+    if args.action == "record":
+        record(args)
+        return 0
     if args.action == "extract":
         run = (RUNS / args.run).resolve(strict=True)
         if run.parent != RUNS.resolve() or not (run / "provenance.json").is_file():
@@ -513,13 +592,28 @@ def main():
         print(f"{recording['frames']} frames, {len(recording['inputs'])} input batches in {folder}")
         return 0
 
-    folder = args.recording.resolve(strict=True)
+    folder = recording_folder(args.recording)
     recording = load_recording(folder)
+    print(f"Recording · {folder}", flush=True)
+    if args.output is None:
+        args.output = ROOT / "local/frame-comparisons" / f"{folder.name}-{args.action}-{time.strftime('%Y%m%d-%H%M%S')}"
     limit = args.limit if args.limit is not None else recording["frames"]
     if limit > recording["frames"] or args.timeout <= 0:
         raise ValueError("Limit exceeds recording length or timeout is non-positive")
-    captures = capture_frames(limit, args.every)
-    build = args.build.resolve(strict=True)
+    live = recording["format"] == "drydock-frames-1"
+    times = None
+    captures = capture_frames(limit, args.every if args.every is not None else 1800)
+    if live:
+        interval = recording["capture_every"]
+        if type(interval) is not int or interval <= 0:
+            raise ValueError("Invalid live capture interval")
+        live_frames = sorted({1, *range(interval, limit + 1, interval)})
+        captures = sorted(set(live_frames).union(captures)) if args.every is not None else live_frames
+        count = recording["frames"]
+        recorded_times = reference_clock(folder / "present-ns.txt", dict(frame=count), count, recording["refresh_hz"])[:limit]
+        times = recorded_times
+    default = "build-frames" if live and (ROOT / "build-frames/blackandwhite").is_file() else "build"
+    build = (args.build or ROOT / default).resolve(strict=True)
     (build / "blackandwhite").resolve(strict=True)
     if args.action == "repeat":
         out = new_folder(args.output, folder)
@@ -527,7 +621,7 @@ def main():
         stops = []
         for run in runs:
             run.mkdir()
-            stops.append(native(recording, folder, run, captures, limit, build, args.timeout, trace=True))
+            stops.append(native(recording, folder, run, captures, limit, build, args.timeout, trace=True, times=times))
         calls = check_repeat(*runs, captures, stops)
         print(f"Matched {len(captures)} RGB captures, {calls} script calls, "
               f"{stops[0]['stop']} at {stops[0]['frame']} of {limit} frames")
@@ -544,19 +638,22 @@ def main():
             stops["original"] = original(recording, folder, out / "original", captures, limit, ORIGINAL)
         times = reference_clock(out / "original/present-ns.txt", stops["original"], limit, recording["refresh_hz"])
         stops["native"] = native(recording, folder, out / "native", captures, limit, build, args.timeout, times=times)
-        return 0 if report(out, captures, limit, stops, identity, clock="reference") else 1
-    with ThreadPoolExecutor(2) as pool:
-        jobs = {}
-        if not args.reference:
-            jobs["original"] = pool.submit(original, recording, folder, out / "original", captures, limit, ORIGINAL)
-        jobs["native"] = pool.submit(native, recording, folder, out / "native", captures, limit, build, args.timeout)
-        for side, job in jobs.items():
-            try:
-                stops[side] = job.result()
-            except Exception as exc:
-                print(f"{side}: {exc}", file=sys.stderr)
-                stops[side] = dict(frame=None, stop="error", detail=str(exc))
-    return 0 if report(out, captures, limit, stops, identity) else 1
+    else:
+        with ThreadPoolExecutor(2) as pool:
+            jobs = {}
+            if not args.reference:
+                jobs["original"] = pool.submit(original, recording, folder, out / "original", captures, limit, ORIGINAL)
+            jobs["native"] = pool.submit(native, recording, folder, out / "native", captures, limit, build, args.timeout,
+                                         times=times)
+            for side, job in jobs.items():
+                try:
+                    stops[side] = job.result()
+                except Exception as exc:
+                    print(f"{side}: {exc}", file=sys.stderr)
+                    stops[side] = dict(frame=None, stop="error", detail=str(exc))
+    clock = "reference" if args.reference_clock else "recorded" if live else "fixed"
+    verification = live_reference(folder, out, recorded_times, live_frames) if live else None
+    return 0 if report(out, captures, limit, stops, identity, clock, verification) else 1
 
 
 if __name__ == "__main__":
