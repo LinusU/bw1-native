@@ -2,6 +2,9 @@
 #include "headless.h"
 #include "frame_replay.h"
 #include "gpu.h"
+#ifdef BW1_UNREAL_BRIDGE
+#include "bridge.h"
+#endif
 
 #include "immortal.h"
 #include "platform.h"
@@ -663,6 +666,10 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 	S.cmds.push_back(c);
 	Flush(false);
 	S.stats.presents++;
+#ifdef BW1_UNREAL_BRIDGE
+	if (bridge::Active())
+		bridge::Present(tex, tex_w, tex_h, src_x, src_y, src_w, src_h);
+#endif
 	auto* replay = FrameReplay::Get();
 	if (replay)
 		S.shot_path = replay->CapturePath();
