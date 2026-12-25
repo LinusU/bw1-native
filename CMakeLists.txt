@@ -78,6 +78,13 @@ foreach(lib ${BW1_UNIT_LIBS})
   add_library(bw1_${lib} OBJECT ${BW1_UNITS_${lib}})
   target_link_libraries(bw1_${lib} PRIVATE bw1_decomp_flags)
 endforeach()
+# Other translation units call these inline/template functions by external name.
+# Keep the emitted definitions when Release optimization would inline every local use.
+set_source_files_properties(
+  ${BW1_DECOMP_DIR}/src/Lionhead/LHLib/ver5.0/LHScript.cpp
+  ${BW1_DECOMP_DIR}/src/Black/PCMain.cpp
+  ${BW1_DECOMP_DIR}/src/Black/GameOSFile.cpp
+  PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-fno-inline>")
 # LHAudio's project also searched the LHFile library it was built against (LHReleasedFile.h).
 target_include_directories(bw1_LHAudio PRIVATE ${BW1_DECOMP_DIR}/src/Lionhead/LHFile/ver3.0)
 
@@ -91,6 +98,9 @@ file(GLOB_RECURSE BW1_COMPAT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/compa
 add_library(bw1_compat OBJECT ${BW1_COMPAT_SOURCES})
 target_link_libraries(bw1_compat PRIVATE bw1_decomp_flags)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
+# Do not let Clang turn the UTF-16 length loop into a call to the host
+# wcslen, which reads UTF-32 on macOS and underallocates game text.
+set_source_files_properties(compat/src/crt_wchar.cpp PROPERTIES COMPILE_OPTIONS -fno-builtin-wcslen)
 # Per-pixel loops run every frame (the sky reads the Z buffer), so they stay fast in Debug builds too.
 set_source_files_properties(${CMAKE_SOURCE_DIR}/compat/src/ddraw_zconv.cpp PROPERTIES COMPILE_OPTIONS -O2)
 
