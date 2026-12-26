@@ -1,0 +1,51 @@
+# Black & White 1.20 · Main campaign recordings
+
+We recorded the original Windows game in Drydock to test whether our rebuilt
+x86 (`equivalent-units`) and native (`native-v2`) builds play the same way.
+Each session starts from its own save snapshot, so a bug in one replay cannot
+change the starting point of the next.
+
+## Continue the campaign
+
+From the root of `bw1-native`, use the same command every time.
+
+```sh
+.venv/bin/python tools/frame_replay.py record --campaign main
+```
+
+Load the latest save, play for roughly five minutes, save in-game and quit.
+Wait for the terminal to print the recording ID. The next launch picks up
+the same profile. Keep going through Land 1 and try to capture the transition
+to Land 2. Leave off `--fresh` and `--resume` when continuing `main`.
+
+## Land 1 · 26 December 2026
+
+| Recording ID | Frames | What to look for |
+|---|---:|---|
+| `20261226-223206` | 7,758 | New profile, opening movie and arrival at the temple |
+| `20261226-223734` | 10,164 | Village Store tutorial on supplying food and wood to builders |
+| `20261226-224327` | 10,483 | Temple interior and rock-throwing tutorial |
+| `20261226-224936` | 13,571 | Sculptor’s request for a rock to carve a Gate Stone |
+| `20261226-225745` | 14,578 | Singing sailors asking for grain |
+
+The ordered list in `local/frame-campaigns/main/recordings.txt` grows
+automatically. Back up that campaign directory, including its active
+`overlay/`, and `local/frame-recordings/` together. Git ignores both.
+Each recording keeps `overlay-start/`, `overlay-end/`, frame-indexed input
+in `frames.json`, presentation times in `present-ns.txt` and original screenshots
+in `live/`. At 30 Hz we capture frame 1 and every 1,800 frames thereafter.
+
+## Verify a build
+
+```sh
+id=$(tail -n 1 local/frame-campaigns/main/recordings.txt)
+.venv/bin/python tools/frame_replay.py compare "local/frame-recordings/$id" --build build-frames
+```
+
+Use any ID above to revisit a specific mechanic. Open the printed `index.html`.
+
+1. **Original control.** Check that every replay timestamp and every sampled RGB image match the live recording exactly. Investigate any mismatch here first.
+2. **Native.** Inspect the first divergent frame, camera, dialogue and game progress. Check the stop frame in `report.json`. A normalized RGB error of 0.1 or less counts as visually close. It cannot prove the game state matches.
+3. **Equivalent x86.** Run the same input from the same `overlay-start/` in Drydock with the rebuilt `BW1W120/runblack-linked.exe`. Aim for identical checkpoints and progression. The [replay helper](frame_replay.py) accepts this executable via `original(..., exe=...)`. The `compare` command currently covers only the original and native builds.
+
+See the [frame replay guide](frame_replay.md) for setup, denser captures and repeatability checks.

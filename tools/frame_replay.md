@@ -1,5 +1,8 @@
 # Comparing Black & White by frame
 
+See [Main campaign recordings](main_campaign.md) for the Land 1 session list,
+how to continue the existing save and what to check on each build.
+
 A frame is one presentation of the game image. The recording uses the original
 game's presentation count, including loading screens. A game turn can span
 many presentations.
