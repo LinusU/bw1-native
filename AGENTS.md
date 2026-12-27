@@ -18,6 +18,10 @@ Native source port of Black & White (BW1W120) built from the reconstructed sourc
 - `native/skip-units.txt` — upstream units deliberately not compiled, with reasons.
 - `tools/` — `dump_units.py` (unit list from upstream configure.py), `gen_units_cmake.py`,
   `census.py` (error summary of a `ninja -k 0` log), trap-stub generator, disassembly helpers.
+- `tools/x87_single.py` — launches the compiler for the decomp units, so that floating point has the
+  original's precision. `tools/float_orders.json` has the original's order for sums and products by line
+  and column. Make it again when lines of the decomp change, or replays drift from the original:
+  `.venv/bin/python tools/float_orders.py build` (needs LLVM 22's `opt`, about a minute), then rebuild.
 
 ## Build
 

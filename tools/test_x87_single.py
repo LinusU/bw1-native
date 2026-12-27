@@ -1,11 +1,13 @@
 import unittest
 
 import x87_single as x87
+from float_orders_lib.ir_types import Types
 
+TYPES = Types("%struct.Matrix = type { float, float, float, [2 x float] }")
 
-def single(*lines, sine=lambda debug: None, returning=(), returns_all=False):
+def single(*lines, sine=lambda debug, kind="": None, returning=(), returns_all=False):
     """The body of a function after the step, without the original's orders."""
-    function = x87.Function(False, set(), x87.Source(""), sine, returning, returns_all)
+    function = x87.Function(False, set(), x87.Source(""), sine, returning, returns_all, TYPES)
     return function.rewrite([f"  {line}" for line in lines])
 
 
@@ -40,13 +42,94 @@ class X87SingleTest(unittest.TestCase):
         call = "%2 = call float @sinf(float %1)"
         product = "%4 = fmul float %2, %3"
         self.assertIn('  %"4.wide" = fmul double %"2.all", %"4.right"', single(call, product))
-        self.assertEqual(single(call, product, sine=lambda debug: "stored")[-1], "  %4 = fmul float %2, %3")
+        self.assertEqual(single(call, product, sine=lambda debug, kind="": "stored")[-1], "  %4 = fmul float %2, %3")
+
+    def test_negated_sine_that_was_stored(self):
+        lines = "%2 = call float @sinf(float %1)", "%3 = fneg float %2", "%4 = fmul float %3, %y"
+        for kept in ("used", "stored"):
+            result = single(*lines, sine=lambda debug, kind="": kept if kind else "used")
+            self.assertEqual("  %4 = fmul float %3, %y" in result, kept == "stored")
+
+    def test_sine_is_still_there_after_a_store(self):
+        def product(*between):
+            lines = ["%p = alloca ptr", "%q = alloca [2 x float]", "store ptr %object, ptr %p", "%1 = load ptr, ptr %p",
+                     "%2 = call float @sinf(float %x)", "store float %2, ptr %1, align 4", *between, "%3 = load ptr, ptr %p",
+                     "%4 = load float, ptr %3, align 4", "%5 = fmul float %4, %y"]
+            return single(*lines, sine=lambda debug, kind="": "used")
+
+        self.assertIn('  %"5.wide" = fmul double %"2.all", %"5.right"', product())
+        for between in ("store float 0.0, ptr %other, align 4", "call void @f()", "store ptr %other, ptr %p", "store float 0.0, ptr %p, align 4"):
+            self.assertEqual(product(between)[-1], "  %5 = fmul float %4, %y", between)
+        self.assertIn('  %"5.wide" = fmul double %"2.all", %"5.right"', product("store float 0.0, ptr %q, align 4"))
+
+    def test_unknown_pointer_leaves_a_sine_in_a_variable(self):
+        def product(*before):
+            lines = ["%m = alloca %struct.Matrix", "%p = alloca ptr", "store ptr %m, ptr %p", *before, "%1 = load ptr, ptr %p",
+                     "%2 = call float @sinf(float %x)", "store float %2, ptr %1, align 4", "store float 0.0, ptr %other, align 4",
+                     "%3 = load float, ptr %1, align 4", "%4 = fmul float %3, %y"]
+            return single(*lines, sine=lambda debug, kind="": "used")
+
+        self.assertIn('  %"4.wide" = fmul double %"2.all", %"4.right"', product())
+        for before in "call void @keep(ptr %m)", "store ptr %m, ptr @kept":
+            self.assertEqual(product(before)[-1], "  %4 = fmul float %3, %y", before)
+
+    def test_sine_on_one_side_of_a_conditional_operator(self):
+        def product(other):
+            return single("%2 = call float @sinf(float %1)", f"%4 = phi float [ %2, %a ], [ {other}, %b ], !dbg !1",
+                          "%5 = fmul float %4, %y", sine=lambda debug, kind="": "used")
+
+        self.assertIn('  %"4.all" = phi double [ %"2.all", %a ], [ 0.000000e+00, %b ]', product("0.000000e+00"))
+        self.assertIn('  %"5.wide" = fmul double %"4.all", %"5.right"', product("0.000000e+00"))
+        self.assertEqual(product("%3")[-1], "  %5 = fmul float %4, %y")
+
+    def test_other_members_leave_a_sine_there(self):
+        def product(stored, *between):
+            lines = ["%m = alloca %struct.Matrix", "%1 = getelementptr %struct.Matrix, ptr %p, i32 0, i32 2",
+                     "%2 = call float @sinf(float %x)", "store float %2, ptr %1, align 4",
+                     f"%3 = getelementptr {stored}", "store float 0.0, ptr %3, align 4", *between,
+                     "%4 = getelementptr [5 x float], ptr %p, i64 0, i64 2", "%5 = load float, ptr %4, align 4",
+                     "%6 = fmul float %5, %y"]
+            return single(*lines, sine=lambda debug, kind="": "used")
+
+        wide = '  %"6.wide" = fmul double %"2.all", %"6.right"'
+        for stored in ("%struct.Matrix, ptr %p, i32 0, i32 1", "[5 x float], ptr %p, i64 0, i64 3", "float, ptr %m, i64 1"):
+            self.assertIn(wide, product(stored), stored)
+        for stored in ("[5 x float], ptr %p, i64 0, i64 2", "[5 x float], ptr %p, i64 0, i64 %i", "float, ptr %other, i64 1"):
+            self.assertEqual(product(stored)[-1], "  %6 = fmul float %5, %y", stored)
+        self.assertEqual(product("float, ptr %m, i64 1", "store ptr %m, ptr %q")[-1], "  %6 = fmul float %5, %y")
 
     def test_result_returned_in_the_fpu(self):
         returned = single("%2 = call float @cosf(float %1)", "ret float %2", returns_all=True)
         self.assertIn(f'  store double %"2.all", ptr {x87.RESULT}', returned)
         used = single("%2 = call float @angle(float %1)", "%4 = fadd float %2, %3", returning={"angle"})
         self.assertIn(f'  %"2.all" = load double, ptr {x87.RESULT}', used)
+
+    def test_constant_of_the_original(self):
+        constants, used = {0.02: 0.019999999552965164, 0.5: 0.25, 1.0: 1.1}, set()
+        exact = x87.literal(1.1)
+        self.assertEqual(x87.with_constants("  store double 2.000000e-02, ptr %1", constants, used),
+                         [f"  store double {x87.literal(0.019999999552965164)}, ptr %1"])
+        self.assertEqual(x87.with_constants("  store float 1.000000e+00, ptr %1", constants, used),
+                         [f"  store float {x87.literal(x87.as_float(1.1))}, ptr %1"])
+        self.assertEqual(x87.with_constants("  %2 = fmul float %1, 1.000000e+00, !dbg !7", constants, used), [
+            '  %"2.operand0" = fpext float %1 to double, !dbg !7',
+            f'  %"2.exact" = fmul double %"2.operand0", {exact}, !dbg !7',
+            '  %2 = fptrunc double %"2.exact" to float, !dbg !7'])
+        self.assertEqual(x87.with_constants("  %2 = fcmp ogt float %1, 1.000000e+00", constants, used)[-1],
+                         f'  %2 = fcmp ogt double %"2.operand0", {exact}')
+        self.assertIn(f'  %"2.exact" = call double @cos(double {exact})',
+                      x87.with_constants("  %2 = call float @cosf(float noundef 1.000000e+00)", constants, used))
+        self.assertEqual(used, {("cos", 1)})
+        other = "  %2 = fmul float %1, 3.000000e+00"
+        self.assertEqual(x87.with_constants(other, constants, used), [other])
+
+    def test_factor_that_the_original_has_for_several(self):
+        orders = x87.Orders("")
+        orders.place = lambda location: ["A.cpp:1:2"]
+        orders.factors = {"A.cpp:1:2": [0.125]}
+        self.assertEqual(orders.factor(", !dbg !7", [0.5, 0.25]), 0.125)
+        self.assertIsNone(orders.factor(", !dbg !7", [0.5, 0.5]))
+        self.assertIsNone(orders.factor("", [0.5, 0.25]))
 
     def test_order_must_have_every_operand(self):
         orders = x87.Orders("")
@@ -55,6 +138,30 @@ class X87SingleTest(unittest.TestCase):
         places = [["A.h:1:2", "B.cpp:9:1"], ["A.h:1:4", "B.cpp:9:1"]]
         self.assertEqual(orders.order("f", places, 3), [[0, 2], 1])
         self.assertIsNone(x87.Orders.order(orders, "g", places, 4))
+
+    def through_a_variable(self, places, order):
+        """float sum = a + b; return sum + c; with this order in the table"""
+        orders = x87.Orders("", TYPES)
+        orders.functions, orders.expressions = {"f": {" ".join(sorted(set(places))): order}}, {}
+        orders.place = lambda location: [places[int(location) - 1]]
+        return orders.rewrite("f", [f"  {line}" for line in (
+            "%sum = alloca float, align 4",
+            *(f"%{number} = load float, ptr %{name}, align 4" for number, name in enumerate("abc", 1)),
+            "%4 = fadd float %1, %2, !dbg !1",
+            "store float %4, ptr %sum, align 4",
+            "%5 = load float, ptr %sum, align 4",
+            "%6 = fadd float %5, %3, !dbg !2",
+        )])
+
+    def test_order_that_mixes_two_statements(self):
+        lines = self.through_a_variable(["A.cpp:1:15", "A.cpp:2:12"], [[1, 2], 0])
+        self.assertIn('  %"6.order2" = fadd double %"6.operand1", %"6.operand2", !dbg !2', lines)
+        self.assertIn('  %"6.operand0" = fpext float %1 to double, !dbg !2', lines)
+        self.assertIn("  %4 = fadd float %1, %2, !dbg !1", lines)
+
+    def test_statements_of_a_macro_are_not_mixed(self):
+        lines = self.through_a_variable(["A.cpp:1:15", "A.cpp:1:15"], [[1, 2], 0])
+        self.assertEqual(lines[-1], "  %6 = fadd float %5, %3, !dbg !2")
 
 
 if __name__ == "__main__":

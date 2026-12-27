@@ -100,6 +100,12 @@ if(BW1_UNREAL_BRIDGE)
   list(APPEND BW1_UNITS_runblack ${hooked})
 endif()
 
+# What the compiler launcher consists of.
+set(BW1_LAUNCHER_FILES ${CMAKE_SOURCE_DIR}/tools/x87_single.py ${CMAKE_SOURCE_DIR}/tools/float_orders.json)
+foreach(module expressions factors inlining ir_types)
+  list(APPEND BW1_LAUNCHER_FILES ${CMAKE_SOURCE_DIR}/tools/float_orders_lib/${module}.py)
+endforeach()
+
 foreach(lib ${BW1_UNIT_LIBS})
   add_library(bw1_${lib} OBJECT ${BW1_UNITS_${lib}})
   target_link_libraries(bw1_${lib} PRIVATE bw1_decomp_flags)
@@ -114,8 +120,7 @@ foreach(lib ${BW1_UNIT_LIBS})
   set_target_properties(bw1_${lib} PROPERTIES
     C_COMPILER_LAUNCHER "${BW1_PYTHON};${CMAKE_SOURCE_DIR}/tools/x87_single.py"
     CXX_COMPILER_LAUNCHER "${BW1_PYTHON};${CMAKE_SOURCE_DIR}/tools/x87_single.py")
-  set_property(SOURCE ${BW1_UNITS_${lib}} APPEND PROPERTY OBJECT_DEPENDS
-    "${CMAKE_SOURCE_DIR}/tools/x87_single.py")
+  set_property(SOURCE ${BW1_UNITS_${lib}} APPEND PROPERTY OBJECT_DEPENDS "${BW1_LAUNCHER_FILES}")
 endforeach()
 # Other translation units call these inline/template functions by external name.
 # Keep the emitted definitions when Release optimization would inline every local use.

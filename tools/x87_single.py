@@ -23,13 +23,21 @@ variable is a division. The IR has a number for both, so the source at the opera
 The sum or product of three operands or more depends on which two come first, and the original's compiler
 chose that by its own rules, differently at each place an inline function went to. The table
 float_orders.json, which float_orders.py makes from the original executable, has the order at each place.
-Inline functions are therefore inlined first, as the original's compiler did.
+Inline functions are therefore inlined first, as the original's compiler did, with the static ones that have
+no code of their own in the original.
 
 A float variable that holds a sine is a register of the FPU in some places of the original, with all bits
-of the sine, and memory in others, which rounds it. The table has this for each call too.
+of the sine, and memory in others, which rounds it. The table has this for each call too. That also goes for
+a sine that is stored elsewhere and read again soon: the original does not read it, but still has it. The
+negative of a sine can be in memory where the sine itself is in a register.
 
 A function that returns such a result leaves it in the FPU with all its bits, whatever its type says. The
-ones that do are in the table as well. They put the whole number in bw1_x87_result for their callers.
+ones that do are in the table as well. They put the whole number in bw1_x87_result for their callers. It also
+stays there with all its bits where it is one side of a conditional operator.
+
+A constant such as 135.0f * PI_F / 180.0f is computed with doubles by the original's compiler, and stays one
+where it is used directly. Clang rounds every step to a float. The table has the original's number for each
+place where the two differ. It also has the one factor that the original has for several, as in x * 0.5f / 3.0f.
 
 Usage: x87_single.py COMPILER ARGS... -o OUT.o -c SOURCE"""
 import json
@@ -38,7 +46,15 @@ import re
 import struct
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
+from typing import NamedTuple
+
+from float_orders_lib.expressions import NEGATED_SINE
+from float_orders_lib.factors import as_float, literal, literal_value, merge_factors
+from float_orders_lib.inlining import inline_functions
+from float_orders_lib.ir_types import Types, split_list
+from float_orders_lib.pointers import Pointers
 
 LINE = re.compile(r"^  (%[\w.$\"-]+) = (.*?)((?:, ![\w.]+ !\d+)*)$")
 OPERATION = re.compile(r"(f(?:add|sub|mul|div)) (?:\w+ )*?(float|double) (\S+), (\S+)$")
@@ -50,9 +66,13 @@ FROM_INTEGER = re.compile(r"([su]itofp) (?:\w+ )*(i\d+) (\S+) to float$")
 VARIABLE = re.compile(r"^  (%[\w.$\"-]+) = alloca float\b")
 STORE = re.compile(r"^  store float (\S+), ptr (%[\w.$\"-]+)((?:, .*)?)$")
 LOAD = re.compile(r"load float, ptr (%[\w.$\"-]+)((?:, .*)?)$")
+# What a conditional operator takes from the ways through its two sides.
+CHOICE = re.compile(r"phi float (.*)$")
+CHOSEN = re.compile(r"\[ ([^\s,]+), (%[\w.$\"-]+) \]")
 WIDER = re.compile(r"fpext float (\S+) to double$")
 NARROWER = re.compile(r"fptrunc double (\S+) to float$")
 NEGATION = re.compile(r"fneg (?:\w+ )*float (\S+)$")
+NEGATED = " " + NEGATED_SINE  # what the table adds to the place of a sine's negation
 FUNCTIONS = "cos|sin|tan|acos|asin|atan|atan2|exp|log|log10|pow"
 SINE = re.compile(rf"(?:tail |notail )?call (?:\w+ )*?double @(?:llvm\.)?(?:{FUNCTIONS})(?:\.f64)?\(.*$")
 # Those that do arithmetic between their transcendental instructions, which is rounded too (compat/src/x87_math.cpp).
@@ -63,6 +83,11 @@ FLOAT_CALL = re.compile(
     rf"|_ZNSt3__16__math\d+(?P<std>{FUNCTIONS})B\w+Ef+)\((?P<arguments>[^()]*)\)"
 )
 NAMED_CALL = re.compile(r"(?:tail |notail )?call (?:\w+ )*?float @([\w.$]+)\(")
+POINTER_STORE = re.compile(r"^  store ptr ([^\s,]+), ptr ([%@][\w.$\"-]+)")
+POINTER_LOAD = re.compile(r"load ptr, ptr (%[\w.$\"-]+)")
+MEMBER = re.compile(r"getelementptr (?:inbounds |nuw |nusw )*(.*?), ptr (%[\w.$\"-]+), (.*)$")
+# Calls that write to none of the game's memory.
+HARMLESS_CALL = re.compile(rf"@llvm\.(?!mem)|@(?:_ZNSt3__16__math\d+)?(?:{FUNCTIONS}|sqrt|fabs)f?(?:B\w+)?\(")
 RETURN = re.compile(r"^  ret float (%[\w.$\"-]+)")
 RESULT = "@bw1_x87_result"
 FTOL = """
@@ -74,6 +99,7 @@ define internal i64 @x87_ftol(double %x) alwaysinline {
   ret i64 %result
 }
 """
+LITERAL = re.compile(r"(?<![\w.%@])(0x[0-9A-F]{16}|-?\d+\.\d+e[+-]\d+)(?![\w.])")
 FUNCTION = re.compile(r"^define .*?@(\"[^\"]+\"|[\w.$-]+)\(.*?^}$", re.MULTILINE | re.DOTALL)
 MARK = "x87 double precision"
 # The options the second step needs: those that select code generation, not the language.
@@ -138,22 +164,136 @@ def divides_by_variable(source):
 
 def reciprocal(kind, constant):
     """The factor that replaces a division by this constant of the IR, or None to divide."""
-    if constant.startswith("0x"):
-        divisor = struct.unpack(">d", bytes.fromhex(constant[2:]))[0]
-    else:
-        divisor = float(constant)
+    divisor = literal_value(constant)
     if not divisor or math.isinf(divisor) or math.isnan(divisor):
         return None
     factor = 1 / divisor
-    if kind == "float":
-        factor = struct.unpack("<f", struct.pack("<f", factor))[0]
-    return "0x" + struct.pack(">d", factor).hex().upper()
+    return literal(as_float(factor) if kind == "float" else factor)
+
+
+def with_constants(line, constants, used):
+    """An instruction with other constants. Where one is no float, the operation is done with doubles."""
+
+    def replaced(text):
+        value = literal_value(text)
+        return constants.get(value, value)
+
+    if all(replaced(text) == literal_value(text) for text in LITERAL.findall(line)):
+        return [line]
+    match = LINE.match(line)
+    name, body, debug = match.groups() if match else ("", "", "")
+    base = name.replace('"', "")[1:]
+    lines = []
+
+    def operands(values):
+        """The doubles for the operands of an operation with floats."""
+        for number, value in enumerate(values):
+            if value.startswith("%"):
+                lines.append(f'  %"{base}.operand{number}" = fpext float {value} to double{debug}')
+                yield f'%"{base}.operand{number}"'
+            else:
+                yield literal(replaced(value))
+
+    if (m := COMPARISON.match(body)) and m[2] == "float":
+        left, right = operands(m.groups()[2:])
+        return [*lines, f"  {name} = fcmp {m[1]} double {left}, {right}{debug}"]
+    if (m := OPERATION.match(body)) and m[2] == "float":
+        left, right = operands(m.groups()[2:])
+        operation = f"{m[1]} double {left}, {right}"
+    elif m := FLOAT_CALL.match(body):
+        function = m["c"] or m["llvm"] or m["std"]
+        values = list(operands([argument.split()[-1] for argument in m["arguments"].split(",")]))
+        used.add((function, len(values)))
+        operation = f'call double @{function}({", ".join(f"double {value}" for value in values)})'
+    else:
+        kind = as_float if re.search(r"\bfloat (?:\w+ )*(?:0x|-?\d)", line) else float
+        return [LITERAL.sub(lambda m: literal(kind(replaced(m[0]))), line)]
+    lines.append(f'  %"{base}.exact" = {operation}{debug}')
+    return [*lines, f'  {name} = fptrunc double %"{base}.exact" to float{debug}']
+
+
+class Address(NamedTuple):
+    """A place in memory: how far it is from another one, which goes by the name of its pointer."""
+
+    base: tuple
+    offset: int
+
+    def moved(self, offset, *varying):
+        """The place after this one. What varies in the way there is part of the base."""
+        if varying:
+            return Address((*self.base, self.offset + offset, *varying), 0)
+        return Address(self.base, self.offset + offset)
+
+
+class Memory:
+    """What was stored since the start of a block of the IR, as far as it is still certain to be there."""
+
+    def __init__(self, lines, types):
+        self.types = types
+        self.function = Pointers(lines, HARMLESS_CALL)
+        self.variables = self.function.variables
+        self.clear()
+
+    def clear(self):
+        self.addresses = {}  # pointers by what they are made of, which is the same for equal ones
+        self.pointers = {}  # the pointers in memory, by their address
+        self.values = {}  # the floats in memory, by their address
+
+    def address(self, pointer):
+        return self.addresses.get(pointer, Address((pointer,), 0))
+
+    def forget(self, reached):
+        """What was stored at the addresses that this is true for."""
+        for places in (self.values, self.pointers):
+            for address in list(places):
+                if reached(address):
+                    del places[address]
+
+    def follow(self, line):
+        """Notes what an instruction does to pointers."""
+        if not line.startswith("  "):  # the label of a block
+            self.clear()
+        elif m := POINTER_STORE.match(line):
+            address = self.address(m[2])
+            self.forget(lambda other: self.may_overlap(address, other))
+            self.pointers[address] = self.address(m[1])
+        elif m := LINE.match(line):
+            name, body = m[1], m[2]
+            if m := POINTER_LOAD.match(body):
+                self.addresses[name] = self.pointers.setdefault(self.address(m[1]), Address(("*" + name,), 0))
+            elif m := MEMBER.match(body):
+                indices = split_list(m[3])
+                offset, varies = self.types.offset(m[1], indices)
+                self.addresses[name] = self.address(m[2]).moved(offset, *((m[1], *indices) if varies else ()))
+        if re.search(r"\b(?:call|invoke) ", line) and not HARMLESS_CALL.search(line):
+            passed = set(re.findall(r"%[\w.$\"-]+", line))
+            passed |= {self.address(pointer).base[0] for pointer in passed}
+            self.forget(lambda other: other.base[0] not in self.variables or other.base[0] in passed)
+
+    def may_overlap(self, here, there):
+        """Whether a store at one address may change what is at the other one."""
+        if here.base == there.base:
+            return here.offset == there.offset
+        if here.base[0] == there.base[0]:
+            return True  # an element of an array
+        # A star is in front of the name that a pointer from memory has.
+        leads = [self.function.leads(address.base[0].lstrip("*")) for address in (here, there)]
+        return not leads[0].isdisjoint(leads[1])
+
+    def store(self, pointer, value):
+        address = self.address(pointer)
+        self.forget(lambda other: self.may_overlap(address, other))
+        self.values[address] = value
+
+    def load(self, pointer):
+        return self.values.get(self.address(pointer))
 
 
 class Function:
     """Rewrites the floating point of one function's IR."""
 
-    def __init__(self, double_precision, used, source, sine, returning, returns_all):
+    def __init__(self, double_precision, used, source, sine, returning, returns_all, types):
+        self.types = types
         self.returning = returning  # the functions that return numbers with all bits
         self.returns_all = returns_all  # whether this is one of them
         self.source = source
@@ -185,6 +325,7 @@ class Function:
                     candidates.difference_update(re.findall(r"%[\w.$\"-]+", line))
         while True:
             self.wide, self.kept, self.calls = {}, set(), {}
+            self.memory = Memory(lines, self.types)
             result = [line for text in lines for line in self.line(text)]
             holders = {m[2] for line in lines if (m := STORE.match(line)) and m[1] in self.kept} & candidates
             if holders <= self.variables:
@@ -192,6 +333,9 @@ class Function:
             self.variables |= holders
 
     def line(self, text):
+        self.memory.follow(text)
+        if (m := STORE.match(text)) and m[2] not in self.variables:
+            self.memory.store(m[2], m[1] if m[1] in self.kept else None)
         if (m := STORE.match(text)) and m[2] in self.variables:
             lines = []
             value = self.wide.get(m[1])
@@ -217,6 +361,10 @@ class Function:
             self.wide[name] = self.beside(name)
             self.kept.add(name)
             return [text, f"  {self.beside(name)} = load double, ptr {self.beside(m[1])}"]
+        if (m := LOAD.match(body)) and (value := self.memory.load(m[1])):
+            self.wide[name] = self.wide[value]
+            self.kept.add(name)
+            return [text]
         if m := CONVERSION.match(body):
             sign, kind, value, bits = m.groups()
             value = self.operand(kind, value, base, "double", lines)
@@ -255,6 +403,13 @@ class Function:
                 f'  %"{base}.wide" = call double @llvm.sqrt.f64(double {self.wide[m[1]]}){debug}',
                 f'  {name} = fptrunc double %"{base}.wide" to float',
             ]
+        if (m := CHOICE.match(body)) and any(value in self.kept for value, _ in CHOSEN.findall(m[1])):
+            chosen = CHOSEN.findall(m[1])
+            if all(value in self.wide or not value.startswith("%") for value, _ in chosen):
+                self.wide[name] = wide = f'%"{base}.all"'
+                self.kept.add(name)
+                values = [(self.wide.get(value, value), block) for value, block in chosen]
+                return [f"  {wide} = phi double {', '.join(f'[ {value}, {block} ]' for value, block in values)}", text]
         if (m := COMPARISON.match(body)) and m[2] == "float" and (m[3] in self.wide or m[4] in self.wide):
             left, right = (self.operand("float", v, base, n, lines) for v, n in ((m[3], "left"), (m[4], "right")))
             return lines + [f"  {name} = fcmp {m[1]} double {left}, {right}{debug}"]
@@ -285,6 +440,8 @@ class Function:
                 self.kept.add(name)
             return [text]
         if (m := NEGATION.match(body)) and m[1] in self.wide:
+            if m[1] in self.kept and self.sine(debug, NEGATED) == "stored":
+                return [text]
             self.wide[name] = wide
             if m[1] in self.kept:
                 self.kept.add(name)
@@ -318,11 +475,18 @@ def as_original(ir):
     marked = marked_functions(ir)
     used = set()
     source = Source(ir)
-    orders = Orders(ir)
+    types = Types(ir)
+    orders = Orders(ir, types)
 
     def function(match):
         rewriter = Function(
-            match[1] in marked, used, source, orders.sines(match[1]), orders.returning, match[1] in orders.returning
+            match[1] in marked,
+            used,
+            source,
+            orders.sines(match[1]),
+            orders.returning,
+            match[1] in orders.returning,
+            types,
         )
         lines = match[0].split("\n")
         if match[1] not in marked:
@@ -336,20 +500,46 @@ def as_original(ir):
     if "@x87_ftol(" in ir:
         ir += FTOL
         used.add(("llvm.fabs.f64", 1))
+    return with_declarations(ir, used)
+
+
+def with_declarations(ir, used):
+    """The IR with a declaration of each of these functions, which take and return doubles."""
     for name, count in sorted(used):
         if not re.search(rf"^(?:declare|define) .*@{re.escape(name)}\(", ir, re.MULTILINE):
             ir += f'declare double @{name}({", ".join(["double"] * count)})\n'
     return ir
 
 
+def with_original_constants(ir):
+    """The IR as clang wrote it, with the constants of the original."""
+    table = original_table()
+    files = {place.split(":")[0] for kind in ("constants", "factors") for place in table.get(kind, {})}
+    if not any(f'{file}"' in ir for file in files):
+        return ir
+    orders = Orders(ir)
+    used = set()
+
+    def function(match):
+        lines = merge_factors(match[0].split("\n"), orders.factor)
+        return "\n".join(text for line in lines for text in with_constants(line, orders.constants_at(line), used))
+
+    return with_declarations(FUNCTION.sub(function, ir), used)
+
+
 INLINABLE = re.compile(r"^define [^\n]*\) (?:[^\n]*? )?#(\d+) [^\n]*\{$", re.MULTILINE)
+ROUNDING = 1e-6  # how far the roundings of a few steps can take a number, for one part of it
 ORDERS = Path(__file__).with_name("float_orders.json")
 DEFINITION = re.compile(r"  (%[\w.$\"-]+) = (.*?)(?:, !dbg !(\d+))?(?:, ![\w.]+ !\d+)*$")
 CAST = re.compile(r"fp(?:ext|trunc) (?:\w+ )*?(float|double) (\S+) to (float|double)$")
 
 
 def inline_as_original(ir):
-    """Marks every function that was inline in the source for inlining. The others have the attribute noinline."""
+    """Marks every function for inlining that was inline in the source, or that the original has no code for.
+
+    The others have the attribute noinline.
+    """
+    ir = inline_functions(ir, set(original_table().get("inlined", [])))
     groups = set(INLINABLE.findall(ir))
 
     def attributes(match):
@@ -364,14 +554,21 @@ def operand_count(order):
     return 1 if isinstance(order, int) else operand_count(order[0]) + operand_count(order[1])
 
 
+@cache
+def original_table():
+    return json.loads(ORDERS.read_text()) if ORDERS.exists() else {"functions": {}, "expressions": {}}
+
+
 class Orders:
     """Rebuilds sums and products with the associations of the original."""
 
-    def __init__(self, ir):
-        table = json.loads(ORDERS.read_text()) if ORDERS.exists() else {"functions": {}, "expressions": {}}
+    def __init__(self, ir, types=None):
+        self.types = types
+        table = original_table()
         self.functions, self.expressions = table["functions"], table["expressions"]
         self.sine_functions, self.sine_places = table.get("sines", {}), table.get("sine_places", {})
         self.returning = set(table.get("returns", []))
+        self.constants, self.factors = table.get("constants", {}), table.get("factors", {})
         location = r"^!(\d+) = (?:distinct )?!DILocation\(line: (\d+), column: (\d+), scope: !(\d+)(?:, inlinedAt: !(\d+))?"
         self.locations = {m[1]: m.groups()[1:] for m in re.finditer(location, ir, re.MULTILINE)}
         scope = r"^!(\d+) = (?:distinct )?!DI(?:Subprogram|LexicalBlock\w*)\(.*?file: !(\d+)"
@@ -388,24 +585,39 @@ class Orders:
             places.append(f"{self.files.get(self.scopes.get(scope), '?')}:{line}:{column}")
         return places
 
+    def constants_at(self, line):
+        """The original's constants for an instruction, by those of the sources."""
+        location = re.search(r"!dbg !(\d+)", line)
+        place = location and self.place(location[1])
+        return {float(value): other for value, other in self.constants.get(place[0], {}).items()} if place else {}
+
+    def factor(self, line, factors):
+        """The one that the original has for these factors of a product, or None."""
+        location = re.search(r"!dbg !(\d+)", line)
+        place = location and self.place(location[1])
+        product = math.prod(factors)
+        near = [f for f in self.factors.get(place[0], []) if math.isclose(f, product, rel_tol=ROUNDING)] if place else []
+        return near[0] if near else None
+
     def sines(self, name):
         """What says how the original kept the result of a sine in this function."""
         calls = {}
         known = self.sine_functions.get(name.strip('"'), {})
 
-        def kept(debug):
+        def kept(debug, kind=""):
             location = re.search(r"!dbg !(\d+)", debug)
             if not location:
                 return None
-            if location[1] not in calls:
+            call = location[1], kind
+            if call not in calls:
                 key = [p for p in self.place(location[1]) if "c++/v1/" not in p]
-                number = sum(k == key for k, _ in calls.values())
-                suffix = f" #{number}" if number else ""
+                number = sum(calls[other][0] == key and other[1] == kind for other in calls)
+                suffix = kind + (f" #{number}" if number else "")
                 how = known.get("<".join(key) + suffix)
                 for outer in range(1, len(key)):
                     how = how or self.sine_places.get("<".join(key[:-outer]) + suffix)
-                calls[location[1]] = (key, how)
-            return calls[location[1]][1]
+                calls[call] = (key, how)
+            return calls[call][1]
 
         return kept
 
@@ -428,8 +640,31 @@ class Orders:
         order = self.expressions.get(" ".join(sorted({p[0] for p in places})) + suffix)
         return order if order and operand_count(order) == count else None
 
+    def whole_order(self, name, places, count):
+        """The order for an expression that goes through variables, if the original has it as one."""
+        key = " ".join(sorted({"<".join(p) for p in places}))
+        number = self.numbers.get((name, key), 0)
+        order = self.functions.get(name.strip('"'), {}).get(key + (f" #{number}" if number else ""))
+        if not order or operand_count(order) != count:
+            return None
+        self.numbers[name, key] = number + 1
+        return order
+
+    def assigned(self, lines):
+        """What was stored before in the same block, by the names it has when it is loaded."""
+        memory = Memory(lines, self.types)
+        found = {}
+        for line in lines:
+            memory.follow(line)
+            if m := STORE.match(line):
+                memory.store(m[2], m[1])
+            elif (m := LINE.match(line)) and (load := LOAD.match(m[2])) and (value := memory.load(load[1])):
+                found[m[1]] = value
+        return found
+
     def rewrite(self, name, lines):
         definitions, uses = {}, {}
+        assigned = self.assigned(lines)
         for number, text in enumerate(lines):
             if match := DEFINITION.match(text):
                 definitions[match[1]] = (number, match[2], match[3])
@@ -455,6 +690,17 @@ class Orders:
             dead = [] if root else [*casts, inner]
             return left[0] + right[0], [place, *left[1], *right[1]], dead + left[2] + right[2]
 
+        def flatten_whole(value, kinds, sign):
+            """The same for the whole of an expression, including what was assigned to variables first."""
+            inner, match, _ = operation(value, kinds)
+            if not match and inner in assigned:
+                inner, match, _ = operation(assigned[inner], kinds)
+            if not match:
+                return [(sign, value)], []
+            left = flatten_whole(match[3], kinds, sign)
+            right = flatten_whole(match[4], kinds, -sign if match[1] == "fsub" else sign)
+            return left[0] + right[0], [self.place(definitions[inner][2]), *left[1], *right[1]]
+
         inside, found, replaced = set(), [], {}
         for value, (number, body, debug) in reversed(definitions.items()):
             match = OPERATION.match(body)
@@ -463,14 +709,21 @@ class Orders:
             kinds = ("fmul",) if match[1] == "fmul" else ("fadd", "fsub")
             operands, places, dead = flatten(value, kinds, 1, True)
             inside.update(dead)
-            if len(operands) < 3 or not all(places):
-                continue
-            found.append((value, operands, places, dead))
-        for value, operands, places, dead in reversed(found):
+            whole = flatten_whole(value, kinds, 1)
+            if len(whole[0]) > 2 and all(places):
+                found.append((value, operands, places, dead, *whole))
+        for value, operands, places, dead, whole_operands, whole_places in reversed(found):
             number, body, debug = definitions[value]
             match = OPERATION.match(body)
             kinds = ("fmul",) if match[1] == "fmul" else ("fadd", "fsub")
-            order = self.order(name, places, len(operands))
+            order = None
+            # All of a macro is at the same place, where its variables cannot be told apart.
+            if {*map(tuple, whole_places)} > {*map(tuple, places)} and all(whole_places):
+                order = self.whole_order(name, whole_places, len(whole_operands))
+            if order:
+                operands = whole_operands
+            elif len(operands) > 2:
+                order = self.order(name, places, len(operands))
             if not order:
                 continue
             note = f", !dbg !{debug}" if debug else ""
@@ -570,7 +823,7 @@ def main():
     status = subprocess.call([compiler, "-gline-tables-only", *front, *inlining, "-S", "-emit-llvm"])
     if status:
         return status
-    ir.write_text(inline_as_original(with_replay_calls(ir.read_text())))
+    ir.write_text(inline_as_original(with_replay_calls(with_original_constants(ir.read_text()))))
     target = [args[args.index("-arch") : args.index("-arch") + 2]] if "-arch" in args else [[]]
     status = subprocess.call([compiler, *target[0], "-w", "-O0", "-S", "-emit-llvm", ir, "-o", ir])
     if status:
