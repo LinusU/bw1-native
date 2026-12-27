@@ -165,9 +165,14 @@ struct Chan
 		bits = __builtin_popcount(m);
 		if (bits <= 8)
 		{
-			uint32_t max = (1u << bits) - 1;
-			for (uint32_t v = 0; v <= max; v++)
-				to8[v] = (uint8_t)((v * 255 + max / 2) / max);
+			// The number's own high bits fill the missing low ones.
+			for (uint32_t v = 0; v < 1u << bits; v++)
+			{
+				uint32_t wide = 0;
+				for (int at = 8 - bits; at > -bits; at -= bits)
+					wide |= at >= 0 ? v << at : v >> -at;
+				to8[v] = (uint8_t)wide;
+			}
 		}
 	}
 	uint8_t Get(uint32_t raw) const
@@ -181,7 +186,7 @@ struct Chan
 	{
 		if (!mask)
 			return 0;
-		uint32_t v = bits <= 8 ? ((uint32_t)c * ((1u << bits) - 1) + 127) / 255 : (uint32_t)c << (bits - 8);
+		uint32_t v = bits <= 8 ? (uint32_t)c >> (8 - bits) : (uint32_t)c << (bits - 8);
 		return (v << shift) & mask;
 	}
 };

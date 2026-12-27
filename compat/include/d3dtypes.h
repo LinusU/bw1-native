@@ -20,6 +20,10 @@
 
 #include_next <d3dtypes.h>
 
+/* The game's 32-bit colours reach these in 64-bit longs, sign-extended if they were ints. */
+#undef RGBA_GETALPHA
+#define RGBA_GETALPHA(rgb) ((DWORD)(rgb) >> 24)
+
 #ifdef BW1_D3DTYPES_OWNS_WIN32
 #undef WIN32
 #undef BW1_D3DTYPES_OWNS_WIN32
