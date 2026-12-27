@@ -40,15 +40,20 @@ inline void operator delete[](void* p, const char*, uint32_t) noexcept { ::opera
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <iterator>
+#include <limits>
 #include <list>
 #include <map>
 #include <memory>
 #include <new>
+#include <queue>
 #include <set>
 #include <sstream>
+#include <stack>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -61,6 +66,14 @@ namespace std
 template<class T> inline const T& _cpp_min(const T& a, const T& b) { return b < a ? b : a; }
 template<class T> inline const T& _cpp_max(const T& a, const T& b) { return a < b ? b : a; }
 } // namespace std
+
+/* windef.h's min and max are macros, which evaluate the argument they return twice. The game passes
+ * calls that draw random numbers, so evaluating them once would change every number drawn later. The
+ * standard library headers above are safe because they are already included. */
+#ifndef NOMINMAX
+#define max(a, b) (((a) > (b)) ? (a) : (b))
+#define min(a, b) (((a) < (b)) ? (a) : (b))
+#endif
 
 /* MSVC 6 accepts `DECLARE_LH_LIST_HEAD(EarthQuake);` with nothing defining it, as an implicit-int
  * function declaration that nothing uses. */
