@@ -61,6 +61,7 @@ target_compile_options(bw1_decomp_flags INTERFACE
   -fno-strict-aliasing
   -fwrapv
   -fno-delete-null-pointer-checks
+  -ffp-contract=off       # x87 rounds after every operation; AArch64 would fuse a * b + c
   -w
   -include ${CMAKE_SOURCE_DIR}/compat/include/bw1_native_prelude.h
   # MSVC 6 C++: no two-phase lookup, implicit typename, forward enums. -fms-compatibility drops
@@ -109,6 +110,12 @@ foreach(lib ${BW1_UNIT_LIBS})
     set(module runblack)
   endif()
   target_compile_definitions(bw1_${lib} PRIVATE rand=rand_${module} srand=srand_${module} qsort=bw1_qsort)
+  # The original computes doubles with single precision.
+  set_target_properties(bw1_${lib} PROPERTIES
+    C_COMPILER_LAUNCHER "${BW1_PYTHON};${CMAKE_SOURCE_DIR}/tools/x87_single.py"
+    CXX_COMPILER_LAUNCHER "${BW1_PYTHON};${CMAKE_SOURCE_DIR}/tools/x87_single.py")
+  set_property(SOURCE ${BW1_UNITS_${lib}} APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_SOURCE_DIR}/tools/x87_single.py")
 endforeach()
 # Other translation units call these inline/template functions by external name.
 # Keep the emitted definitions when Release optimization would inline every local use.

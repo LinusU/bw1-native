@@ -13,6 +13,12 @@ extern
 /* For native code paths that are known to be missing: aborts with a diagnostic and backtrace. */
 #define BW1_UNIMPLEMENTED(what) bw1_unimplemented(__func__, __FILE__, __LINE__, what)
 
+/* Before a function whose floating point the original computed with 53 bits, because it runs before
+ * there is a Direct3D device (see tools/x87_single.py). BW1_X87_DOUBLE_EXPRESSIONS goes first in its body
+ * and gives float expressions the same precision. */
+#define BW1_X87_DOUBLE_PRECISION __attribute__((annotate("x87 double precision")))
+#define BW1_X87_DOUBLE_EXPRESSIONS _Pragma("clang fp eval_method(double)")
+
 #ifdef __cplusplus
 #include <stddef.h>
 #include <stdint.h>
