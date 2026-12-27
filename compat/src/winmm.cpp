@@ -23,6 +23,7 @@ struct TimerEvent
 	DWORD user;
 	Clock::duration period;
 	bool periodic;
+	bool killSynchronous;
 	Clock::time_point due;
 };
 
@@ -205,7 +206,7 @@ MMRESULT WINAPI timeSetEvent(UINT uDelay, UINT uResolution, LPTIMECALLBACK fptc,
 	Clock::duration period = std::chrono::milliseconds(uDelay);
 	const auto now = replay ? Clock::time_point(std::chrono::nanoseconds(replay->Nanoseconds())) : Clock::now();
 	timers.events.emplace(id, TimerEvent{fptc, static_cast<DWORD>(dwUser), period, (fuEvent & TIME_PERIODIC) != 0,
-	                                     now + period});
+	                                     (fuEvent & TIME_KILL_SYNCHRONOUS) != 0, now + period});
 	timers.changed.notify_all();
 	return id;
 }
@@ -214,17 +215,20 @@ MMRESULT WINAPI timeKillEvent(UINT uTimerID)
 {
 	TimerState& timers = Timers();
 	std::unique_lock<std::mutex> lock(timers.mutex);
-	if (!timers.events.count(uTimerID))
+	auto event = timers.events.find(uTimerID);
+	if (event == timers.events.end())
 	{
 		return MMSYSERR_INVALPARAM;
 	}
-	// A callback running on the dispatcher must finish before the kill returns, so its user data is
-	// not touched afterwards. From inside the callback there is nothing to wait for.
-	while (timers.firingId == uTimerID && !onDispatcher)
+	const bool synchronous = event->second.killSynchronous;
+	timers.events.erase(event);
+	// Only on request must a callback running on the dispatcher finish before the kill returns. The game's
+	// video timer may be waiting for a section that the caller holds. From inside the callback there is
+	// nothing to wait for.
+	while (synchronous && timers.firingId == uTimerID && !onDispatcher)
 	{
 		timers.changed.wait(lock);
 	}
-	timers.events.erase(uTimerID);
 	return TIMERR_NOERROR;
 }
 
