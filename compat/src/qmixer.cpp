@@ -2,8 +2,9 @@
 //
 // One SDL audio stream on the default playback device is fed by a software mixer that runs on SDL's
 // audio thread. Each channel holds a queue of waves, and the front of the queue is the one playing.
-// Completion and stop notifications are queued by the mixer and delivered from QSWaveMixPump, on
-// the thread that calls it, with no lock held. Waves are decoded to 16-bit PCM on open and resampled
+// Completion notifications are queued by the mixer and delivered from QSWaveMixPump, on the thread that
+// calls it. Stop notifications are delivered before the call that stopped the wave returns. No lock is
+// held meanwhile. Waves are decoded to 16-bit PCM on open and resampled
 // linearly while mixing.
 #include "frame_replay.h"
 #include <SDL3/SDL.h>
@@ -702,6 +703,26 @@ const char* ErrorName(MMRESULT error)
 }
 } // namespace
 
+namespace
+{
+// Calls the callbacks of everything queued, with no lock held.
+void Notify(HQMIXER__* mixer)
+{
+	std::vector<Notification> ready;
+	{
+		std::lock_guard<std::mutex> guard(mixer->lock);
+		ready.swap(mixer->pending);
+	}
+	for (const Notification& n : ready)
+	{
+		if (n.callback != NULL)
+		{
+			n.callback((int)n.channel, n.wave, n.user);
+		}
+	}
+}
+} // namespace
+
 // Keep the real mixer and its completion notifications in headless replays.
 // The dummy SDL driver would still consume samples according to wall time.
 void bw1::FrameReplay::AdvanceAudio()
@@ -825,8 +846,10 @@ MMRESULT QSWaveMixActivate(HQMIXER mixer, BOOL active)
 	{
 		return Fail(MMSYSERR_INVALHANDLE);
 	}
-	std::lock_guard<std::mutex> guard(mixer->lock);
-	mixer->active = active != FALSE; // inactive sessions output silence and hold their playback
+	{
+		std::lock_guard<std::mutex> guard(mixer->lock);
+		mixer->active = active != FALSE; // inactive sessions output silence and hold their playback
+	}
 	return MMSYSERR_NOERROR;
 }
 
@@ -910,18 +933,7 @@ void QSWaveMixPump(void)
 	{
 		return;
 	}
-	std::vector<Notification> ready;
-	{
-		std::lock_guard<std::mutex> guard(mixer->lock);
-		ready.swap(mixer->pending);
-	}
-	for (const Notification& n : ready)
-	{
-		if (n.callback != NULL)
-		{
-			n.callback((int)n.channel, n.wave, n.user);
-		}
-	}
+	Notify(mixer);
 }
 
 MMRESULT QSWaveMixGetDirectSound(HQMIXER mixer, LPVOID* direct_sound)
@@ -1002,12 +1014,15 @@ MMRESULT QSWaveMixFlushChannel(HQMIXER mixer, DWORD channel, DWORD flags)
 	{
 		return Fail(MMSYSERR_INVALHANDLE);
 	}
-	std::lock_guard<std::mutex> guard(mixer->lock);
-	if (FindChannel(mixer, channel) == NULL)
 	{
-		return Fail(MMSYSERR_INVALPARAM);
+		std::lock_guard<std::mutex> guard(mixer->lock);
+		if (FindChannel(mixer, channel) == NULL)
+		{
+			return Fail(MMSYSERR_INVALPARAM);
+		}
+		ClearQueue(mixer, channel, false);
 	}
-	ClearQueue(mixer, channel, false);
+	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
 
@@ -1021,25 +1036,28 @@ MMRESULT QSWaveMixStopChannel(HQMIXER mixer, DWORD channel, DWORD flags)
 	{
 		BW1_UNIMPLEMENTED("QSWaveMixStopChannel flags other than FINISHLASTLOOP");
 	}
-	std::lock_guard<std::mutex> guard(mixer->lock);
-	if (FindChannel(mixer, channel) == NULL)
 	{
-		return Fail(MMSYSERR_INVALPARAM);
-	}
-	if (flags & QMIX_STOP_FINISHLASTLOOP)
-	{
-		Channel& ch = mixer->channels[channel];
-		ClearQueue(mixer, channel, true);
-		if (!ch.queue.empty())
+		std::lock_guard<std::mutex> guard(mixer->lock);
+		if (FindChannel(mixer, channel) == NULL)
 		{
-			ch.queue.front().loopsLeft = 0;
-			ch.queue.front().stopAtLoopEnd = true;
+			return Fail(MMSYSERR_INVALPARAM);
+		}
+		if (flags & QMIX_STOP_FINISHLASTLOOP)
+		{
+			Channel& ch = mixer->channels[channel];
+			ClearQueue(mixer, channel, true);
+			if (!ch.queue.empty())
+			{
+				ch.queue.front().loopsLeft = 0;
+				ch.queue.front().stopAtLoopEnd = true;
+			}
+		}
+		else
+		{
+			ClearQueue(mixer, channel, false);
 		}
 	}
-	else
-	{
-		ClearQueue(mixer, channel, false);
-	}
+	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
 
@@ -1067,13 +1085,15 @@ MMRESULT QSWaveMixRestartChannel(HQMIXER mixer, DWORD channel, DWORD flags)
 	{
 		return Fail(MMSYSERR_INVALHANDLE);
 	}
-	std::lock_guard<std::mutex> guard(mixer->lock);
-	Channel* ch = FindChannel(mixer, channel);
-	if (ch == NULL)
 	{
-		return Fail(MMSYSERR_INVALPARAM);
+		std::lock_guard<std::mutex> guard(mixer->lock);
+		Channel* ch = FindChannel(mixer, channel);
+		if (ch == NULL)
+		{
+			return Fail(MMSYSERR_INVALPARAM);
+		}
+		ch->paused = false;
 	}
-	ch->paused = false;
 	return MMSYSERR_NOERROR;
 }
 
@@ -1420,6 +1440,7 @@ MMRESULT QSWaveMixFreeWave(HQMIXER mixer, MIXWAVE* wave)
 			}
 		}
 	}
+	Notify(mixer);
 	delete wave->data;
 	delete wave;
 	return MMSYSERR_NOERROR;
@@ -1467,24 +1488,28 @@ MMRESULT QSWaveMixPlayEx(HQMIXER mixer, DWORD channel, DWORD flags, MIXWAVE* wav
 		entry.user = (unsigned long)play_params->dwUser;
 	}
 
-	std::lock_guard<std::mutex> guard(mixer->lock);
-	Channel* ch = FindChannel(mixer, channel);
-	if (ch == NULL)
 	{
-		return Fail(MMSYSERR_INVALPARAM);
+		std::lock_guard<std::mutex> guard(mixer->lock);
+		Channel* ch = FindChannel(mixer, channel);
+		if (ch == NULL)
+		{
+			return Fail(MMSYSERR_INVALPARAM);
+		}
+		if (flags & QMIX_CLEARQUEUE)
+		{
+			ClearQueue(mixer, channel, true);
+		}
+		if (flags & QMIX_IMMEDIATE)
+		{
+			StopFront(mixer, channel);
+			ch->queue.push_front(entry);
+		}
+		else
+		{
+			ch->queue.push_back(entry);
+		}
 	}
-	if (flags & QMIX_CLEARQUEUE)
-	{
-		ClearQueue(mixer, channel, true);
-	}
-	if (flags & QMIX_IMMEDIATE)
-	{
-		StopFront(mixer, channel);
-		ch->queue.push_front(entry);
-	}
-	else
-	{
-		ch->queue.push_back(entry);
-	}
+	// A replaced sound's callback precedes the caller's own bookkeeping for the new one.
+	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
