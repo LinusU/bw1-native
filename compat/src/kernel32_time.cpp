@@ -37,7 +37,7 @@ void UnixOf(const FILETIME& ft, int64_t* seconds, int* milliseconds)
 	*milliseconds = static_cast<int>((ticks / 10000ULL) % 1000ULL);
 }
 
-// Frame recordings have no calendar origin. Use the same epoch for Win32
+// Frame recordings have no calendar origin. Use Drydock's epoch for Win32
 // dates and CRT time() so time-based random seeds follow the replay clock.
 timeval WallTime()
 {
@@ -45,7 +45,7 @@ timeval WallTime()
 	if (auto* replay = bw1::FrameReplay::Get())
 	{
 		const auto ns = replay->Nanoseconds();
-		result.tv_sec = 946684800 + ns / 1000000000; // 2000-01-01 UTC
+		result.tv_sec = 991555200 + ns / 1000000000; // 2001-06-03 08:00 UTC
 		result.tv_usec = ns % 1000000000 / 1000;
 	}
 	else

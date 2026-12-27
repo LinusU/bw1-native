@@ -235,8 +235,8 @@ On each native replay presentation the software mixer renders the elapsed
 samples, multimedia timers deliver due callbacks, and ready game workers
 run in creation order until their next blocking call. This keeps speech
 completion and music markers on the same clock as the scripts. The recording
-has no calendar date, so calendar reads start at 2000-01-01 UTC and advance
-by the frame clock. Depth reads for sun visibility wait for the current
+has no calendar date, so calendar reads start at 2001-06-03 08:00 UTC, as in
+Drydock, and advance by the frame clock. Depth reads for sun visibility wait for the current
 frame. These controls apply only to headless frame playback.
 The repeat check targets a single build, host and data set.
 
