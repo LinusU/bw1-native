@@ -198,6 +198,12 @@ report names the first frame in which each of them differs, and the command fail
 The pictures still differ slightly when these are all equal. The original draws with 16-bit colors and the
 native renderer with 32-bit ones.
 
+To test the rebuilt x86 executable, use `--rebuilt PATH/TO/runblack-linked.exe` instead of `--build`. It runs
+in Drydock at a much higher speed and waits for the original's clock at each presentation and clock read, so
+the speed of its code makes no difference. That also moves its main thread against the sound threads, which
+changes a few random numbers. For a fair comparison, the original therefore plays a second time, held to its
+own clock in the same way. With `--reference`, only what the earlier comparison lacks is played again.
+
 ## Checking native repeatability
 
 Run two sequential native processes with separate profiles and logging. This

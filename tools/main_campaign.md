@@ -39,13 +39,17 @@ in `live/`. At 30 Hz we capture frame 1 and every 1,800 frames thereafter.
 
 ```sh
 id=$(tail -n 1 local/frame-campaigns/main/recordings.txt)
-.venv/bin/python tools/frame_replay.py compare "local/frame-recordings/$id" --build build-frames
+.venv/bin/python tools/frame_replay.py compare "local/frame-recordings/$id" "local/check-$id" \
+    --build build-frames --clock-reads
+.venv/bin/python tools/frame_replay.py compare "local/frame-recordings/$id" "local/check-x86-$id" \
+    --rebuilt ../bw1-decomp/build/BW1W120/runblack-linked.exe --reference "local/check-$id"
 ```
 
+The first command tests the native build, the second the rebuilt x86 one with the same run of the original.
 Use any ID above to revisit a specific mechanic. Open the printed `index.html`.
 
 1. **Original control.** Check that every replay timestamp and every sampled RGB image match the live recording exactly. Investigate any mismatch here first.
-2. **Native.** Inspect the first divergent frame, camera, dialogue and game progress. Check the stop frame in `report.json`. A normalized RGB error of 0.1 or less counts as visually close. It cannot prove the game state matches.
-3. **Equivalent x86.** Run the same input from the same `overlay-start/` in Drydock with the rebuilt `BW1W120/runblack-linked.exe`. Aim for identical checkpoints and progression. The [replay helper](frame_replay.py) accepts this executable via `original(..., exe=...)`. The `compare` command currently covers only the original and native builds.
+2. **Game state.** Both builds should have the same random numbers and game turn as the original in every frame. If they don't, the command prints the first frame that differs. Look for the cause there, since everything after it follows from that difference.
+3. **Pictures.** Inspect the camera, dialogue and game progress. A normalized RGB error of 0.1 or less counts as visually close.
 
 See the [frame replay guide](frame_replay.md) for setup, denser captures and repeatability checks.

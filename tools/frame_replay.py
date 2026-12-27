@@ -36,6 +36,8 @@ THREAD_LOCAL_STORAGE = 0xE10
 STATES = ("random seed", "local random seed", "game turn", "rand() seed")
 # Starting and stopping the mixer's DirectSound buffer (see compat/src/qmixer.cpp).
 MIXER_CALLS = (0x1802897B, 0x18028BDD)
+# For an x86 game that waits with its presentations and clock reads: fast enough that it is never late.
+HELD_MIPS = 100_000
 
 
 def saved_overlay(recording):
@@ -273,18 +275,17 @@ def original_state(call):
     return *state, words(data + RUNTIME_DATA_SEED)[0] if data else 0
 
 
-def original(recording, folder, out, captures, limit, exe, clock_reads=False):
+def original(recording, folder, out, captures, limit, exe, exact=False, side="Original", **options):
     # Load only the original double-click setting. All actual events come from frame slots.
     seed = out / "settings.json"
     seed.write_text(json.dumps(dict(double_clicks=recording["double_clicks"], events=[])))
     inputs = {x["after"]: x["events"] for x in recording["inputs"]}
-    options = {}
-    if clock_reads:
+    if exact and not options:
         calls = ",".join(f"{address:x}" for address in (*REPLAY_CALLS.values(), *MIXER_CALLS))
         options = dict(log_clock_reads=str(out / "clock-reads.bin"), log_calls=calls)
     with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed, **options) as call, \
             (out / "present-ns.txt").open("x") as times, \
-            (out / "state.txt").open("x") if clock_reads else contextlib.nullcontext() as states:
+            (out / "state.txt").open("x") if exact else contextlib.nullcontext() as states:
         frame = 0
         while frame < limit:
             if frame in inputs:
@@ -294,12 +295,23 @@ def original(recording, folder, out, captures, limit, exe, clock_reads=False):
                 break
             frame += 1
             print(ns, file=times)
-            if clock_reads:
+            if exact:
                 print(frame, *original_state(call), file=states)
             if frame in captures:
                 call("screenshot", path=str(out / f"{frame:08d}.png"))
-                print(f"Original: frame {frame}, {ns/1e9:.2f}s", flush=True)
+                print(f"{side}: frame {frame}, {ns/1e9:.2f}s", flush=True)
         return dict(frame=frame, stop="limit" if frame == limit else "exit")
+
+
+def held(recording, folder, out, captures, limit, exe, reference):
+    """Play an x86 executable on the clock of an earlier run, so that the speed of its code makes no difference."""
+    side = out.name.capitalize()
+    try:
+        return original(recording, folder, out, captures, limit, exe, True, side, cpu_mips=HELD_MIPS,
+                        present_times=str(reference / "present-ns.txt"), clock_reads=str(reference / "clock-reads.bin"))
+    except RuntimeError as error:
+        print(f"{side}: {error}", file=sys.stderr)
+        return dict(frame=None, stop="error", detail=str(error))
 
 
 def native_registry(overlay):
@@ -505,8 +517,8 @@ def load_recording(folder):
     return data
 
 
-def compare_pair(out, frame):
-    paths = [out / side / f"{frame:08d}.png" for side in ("original", "native")]
+def compare_pair(out, frame, tested="native"):
+    paths = [out / side / f"{frame:08d}.png" for side in ("original", tested)]
     missing = [p.parent.name for p in paths if not p.is_file()]
     if missing:
         return dict(frame=frame, status="missing", missing=missing)
@@ -534,25 +546,48 @@ def reference_id(folder, captures, limit, exe=ORIGINAL):
     return digest.hexdigest()
 
 
-def reuse_original(previous, out, captures, identity):
+def compare_x86(recording, folder, out, captures, limit, exe, previous, identity):
+    """Play the original freely for its clock, then hold the original and our build to it alike.
+
+    Holding a game moves its main thread against its sound threads, which changes some random numbers. So our
+    build is compared with the original that was held as well.
+    """
+    free = out / "free"
+    free.mkdir()
+    known = json.loads((previous / "report.json").read_text())["runs"] if previous else {}
+    if previous:
+        side = "free" if "free" in known else "original"
+        stops = dict(free=reuse_original(previous, free, captures, identity, side))
+    else:
+        stops = dict(free=original(recording, folder, free, captures, limit, ORIGINAL, True))
+    if "free" in known:
+        stops["original"] = reuse_original(previous, out / "original", captures, identity)
+    with ThreadPoolExecutor(2) as pool:
+        games = dict(original=ORIGINAL, rebuilt=exe)
+        jobs = {side: pool.submit(held, recording, folder, out / side, captures, limit, game, free)
+                for side, game in games.items() if side not in stops}
+        return stops | {side: job.result() for side, job in jobs.items()}
+
+
+def reuse_original(previous, out, captures, identity, side="original"):
     data = json.loads((previous / "report.json").read_text())
-    stop = data["runs"]["original"]
+    stop = data["runs"][side]
     if data["reference_id"] != identity or stop["stop"] not in ("exit", "limit"):
         raise ValueError("Reference run failed or does not match the recording and capture schedule")
     for name in ("present-ns.txt", "clock-reads.bin", "state.txt"):
-        log = previous / "original" / name
+        log = previous / side / name
         if log.is_file():
             shutil.copyfile(log, out / name)
     for frame in captures:
         if frame <= stop["frame"]:
-            shutil.copyfile(previous / "original" / f"{frame:08d}.png", out / f"{frame:08d}.png")
+            shutil.copyfile(previous / side / f"{frame:08d}.png", out / f"{frame:08d}.png")
     return stop
 
 
-def compare_states(out):
+def compare_states(out, tested="native"):
     """The number of frames that both games logged, with the first in which each of STATES differs or None."""
     logs = []
-    for side in ("original", "native"):
+    for side in ("original", tested):
         rows = [line.split() for line in (out / side / "state.txt").read_text().splitlines()]
         if [row[0] for row in rows] != [str(frame) for frame in range(1, len(rows) + 1)]:
             raise ValueError(f"The {side} replay skipped frames in its state log")
@@ -562,16 +597,16 @@ def compare_states(out):
     return dict(frames=min(map(len, logs)), first_difference=first)
 
 
-def live_reference(folder, out, times, frames):
+def live_reference(folder, out, times, frames, side="original"):
     """Compare the original replay with exactly what Drydock recorded during play."""
     (out / "live").mkdir()
-    path = out / "original/present-ns.txt"
+    path = out / side / "present-ns.txt"
     replayed = [int(x) for x in path.read_text().splitlines()] if path.exists() else []
     first = next((i for i, (a, b) in enumerate(zip_longest(times, replayed), 1) if a != b), None)
     status = {}
     for frame in frames:
         name = f"{frame:08d}.png"
-        live, original = folder / "live" / name, out / "original" / name
+        live, original = folder / "live" / name, out / side / name
         if live.is_file():
             shutil.copyfile(live, out / "live" / name)
         try:
@@ -587,7 +622,8 @@ def live_reference(folder, out, times, frames):
 
 def report(out, captures, limit, stops, identity, clock="fixed", live=None, states=None):
     (out / "diff").mkdir(exist_ok=True)
-    rows = [compare_pair(out, frame) for frame in captures]
+    tested = next(side for side in stops if side not in ("original", "free"))
+    rows = [compare_pair(out, frame, tested) for frame in captures]
     compared = sum("rmse" in r for r in rows)
     close = sum(r["status"] == "close" for r in rows)
     complete = all(side["stop"] == "limit" for side in stops.values())
@@ -597,7 +633,7 @@ def report(out, captures, limit, stops, identity, clock="fixed", live=None, stat
         result["states"] = states
         agreement = " · ".join(f"{name}: {f'differs from frame {frame}' if frame else 'equal'}"
                                for name, frame in states["first_difference"].items())
-        agreement = f"Original vs native in {states['frames']} of {limit} frames · {agreement}"
+        agreement = f"Original vs {tested} in {states['frames']} of {limit} frames · {agreement}"
         print(agreement, flush=True)
     if live:
         result["live"] = live
@@ -618,13 +654,15 @@ thead th{position:sticky;top:0;background:#15171a;padding:.7em 0}
 img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
 <h1>BW1 frame comparison</h1>""")
         page.write(f"<p>{summary}. Close means RGB RMSE ≤ 0.1.</p>")
-        page.write(f"<p>Native replay clock · {html.escape(clock)}</p>")
+        page.write(f"<p>{tested.capitalize()} replay clock · {html.escape(clock)}</p>")
         if states:
             page.write(f"<p>{html.escape(agreement)}</p>")
         for side, stop in stops.items():
             label = f"{side.capitalize()} · {stop['stop']} at {stop['frame']} / {limit}"
             page.write(f"<p>{html.escape(label)} {html.escape(stop.get('detail', ''))}</p>")
-        columns = {"original": "Original replay", "native": "Native", "diff": "Absolute difference"}
+        columns = {"original": "Original replay", tested: tested.capitalize(), "diff": "Absolute difference"}
+        if "free" in stops:
+            columns = {"free": "Original replay", **columns, "original": "Original, held", tested: f"{tested.capitalize()}, held"}
         if live:
             page.write(f"<p>{verification}</p>")
             columns = {"live": "Recorded original", **columns}
@@ -707,6 +745,8 @@ def main():
     compare.add_argument("--reference", type=Path, help="Reuse original images from an earlier comparison")
     compare.add_argument("--reference-clock", action="store_true",
                          help="Drive the native clock from the original's virtual time at each presentation")
+    compare.add_argument("--rebuilt", type=Path, metavar="EXE",
+                         help="Test this rebuilt x86 executable in Drydock instead of the native build. Implies --clock-reads.")
     compare.add_argument("--clock-reads", action="store_true",
                          help="Also repeat every clock read of the original, then compare random numbers and turns")
     commands.add_parser("repeat", parents=[playback], help="Check pixel and script equality on two native runs")
@@ -744,9 +784,13 @@ def main():
         count = recording["frames"]
         recorded_times = reference_clock(folder / "present-ns.txt", dict(frame=count), count, recording["refresh_hz"])[:limit]
         times = recorded_times
-    default = "build-frames" if live and (ROOT / "build-frames/blackandwhite").is_file() else "build"
-    build = (args.build or ROOT / default).resolve(strict=True)
-    (build / "blackandwhite").resolve(strict=True)
+    exe = args.rebuilt.resolve(strict=True) if args.action == "compare" and args.rebuilt else None
+    if exe:
+        args.clock_reads = True
+    else:
+        default = "build-frames" if live and (ROOT / "build-frames/blackandwhite").is_file() else "build"
+        build = (args.build or ROOT / default).resolve(strict=True)
+        (build / "blackandwhite").resolve(strict=True)
     if args.action == "repeat":
         out = new_folder(args.output, folder)
         runs = [out / "first", out / "second"]
@@ -760,12 +804,15 @@ def main():
         return 0
     identity = reference_id(folder, captures, limit)
     out = new_folder(args.output, folder)
-    for side in ("original", "native"):
+    tested = "rebuilt" if exe else "native"
+    for side in ("original", tested):
         (out / side).mkdir()
     stops = {}
-    if args.reference:
+    if args.reference and not exe:
         stops["original"] = reuse_original(args.reference, out / "original", captures, identity)
-    if args.reference_clock or args.clock_reads:
+    if exe:
+        stops = compare_x86(recording, folder, out, captures, limit, exe, args.reference, identity)
+    elif args.reference_clock or args.clock_reads:
         if not args.reference:
             stops["original"] = original(recording, folder, out / "original", captures, limit, ORIGINAL,
                                          args.clock_reads)
@@ -788,8 +835,9 @@ def main():
                     stops[side] = dict(frame=None, stop="error", detail=str(exc))
     clock = ("every read of the original" if args.clock_reads else "reference" if args.reference_clock else
              "recorded" if live else "fixed")
-    verification = live_reference(folder, out, recorded_times, live_frames) if live else None
-    states = compare_states(out) if args.clock_reads else None
+    free = "free" if exe else "original"
+    verification = live_reference(folder, out, recorded_times, live_frames, free) if live else None
+    states = compare_states(out, tested) if args.clock_reads else None
     return 0 if report(out, captures, limit, stops, identity, clock, verification, states) else 1
 
 

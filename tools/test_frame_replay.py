@@ -222,6 +222,53 @@ class FrameReplayTest(unittest.TestCase):
         self.assertEqual(settings, dict(events=[], double_clicks=True))
         self.assertEqual((self.out / "present-ns.txt").read_text().splitlines(), ["33333333", "66666667"])
 
+    def test_held_game_follows_an_earlier_clock(self):
+        recording = dict(inputs=[], double_clicks=True, refresh_hz=30)
+
+        def call(method, **params):
+            if self.frame == 2:
+                raise RuntimeError("int3 at 0x401000")
+            self.frame += 1
+            return {"stop": {"Presented": {}}, "frames_presented": self.frame, "virtual_s": self.frame / 30}
+
+        self.frame = 0
+        with patch.object(replay, "session") as session, patch.object(replay, "original_state", return_value=(1, 2, 3, 4)):
+            session.return_value.__enter__.return_value = call
+            session.return_value.__exit__.return_value = False
+            stop = replay.held(recording, self.run, self.out, [], 4, Path("ours.exe"), Path("reference"))
+        self.assertEqual(stop, dict(frame=None, stop="error", detail="int3 at 0x401000"))
+        self.assertEqual((self.out / "state.txt").read_text(), "1 1 2 3 4\n2 1 2 3 4\n")
+        options = session.call_args.kwargs
+        self.assertEqual(options["clock_reads"], "reference/clock-reads.bin")
+        self.assertEqual(options["present_times"], "reference/present-ns.txt")
+        self.assertNotIn("log_clock_reads", options)
+
+    def test_rebuilt_game_is_compared_with_the_original_held_alike(self):
+        played = []
+
+        def play(recording, folder, out, captures, limit, exe, *options):
+            played.append((out.name, exe, *options))
+            return dict(frame=limit, stop="limit")
+
+        previous = self.root / "previous"
+        exe = Path("ours.exe")
+        with patch.object(replay, "original", play), patch.object(replay, "held", play):
+            stops = replay.compare_x86({}, self.run, self.out, [], 4, exe, None, "id")
+            free = self.out / "free"
+            self.assertEqual(played[0], ("free", replay.ORIGINAL, True))
+            self.assertEqual(sorted(played[1:]), [("original", replay.ORIGINAL, free), ("rebuilt", exe, free)])
+            self.assertEqual(set(stops), {"free", "original", "rebuilt"})
+            for runs, again in ((["original", "native"], ["original", "rebuilt"]), (list(stops), ["rebuilt"])):
+                played.clear()
+                (self.out / "free").rmdir()
+                previous.mkdir(exist_ok=True)
+                stop = dict(frame=4, stop="limit")
+                report = dict(reference_id="id", runs={side: stop for side in runs})
+                (previous / "report.json").write_text(json.dumps(report))
+                stops = replay.compare_x86({}, self.run, self.out, [], 4, exe, previous, "id")
+                self.assertEqual(sorted(name for name, *_ in played), again)
+                self.assertEqual(set(stops), {"free", "original", "rebuilt"})
+
     def test_reference_clock_preserves_input_slots(self):
         path = self.out / "present-ns.txt"
         path.write_text("190000000\n190000001\n1730000000\n")
