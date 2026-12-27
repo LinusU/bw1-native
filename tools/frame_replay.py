@@ -272,12 +272,14 @@ def original(recording, folder, out, captures, limit, exe):
 def native_registry(overlay):
     """Translate Drydock's REGEDIT4 export to native records, without host profile settings."""
     path = overlay / "registry.reg"
-    if not path.exists():
-        return ""
-    lines = path.read_text().splitlines()
+    # A campaign's first recording starts without one.
+    lines = path.read_text().splitlines() if path.exists() else ["REGEDIT4"]
     if not lines or lines[0] != "REGEDIT4":
         raise ValueError(f"Expected a Drydock registry export in {path}")
-    records = []
+    # The native registry starts with version 120, as installed. Without one, the game shows 1.00; a
+    # recorded version replaces this record.
+    key = r"Software\Lionhead Studios Ltd\Black & White".encode().hex()
+    records = [f"value CU {key} {b'GameVersion'.hex()} 4 {(100).to_bytes(4, 'little').hex()}\n"]
     prefix = None
     for line in lines[1:]:
         if not line:

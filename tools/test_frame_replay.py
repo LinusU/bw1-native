@@ -306,7 +306,9 @@ class FrameReplayTest(unittest.TestCase):
             game = self.out / "game"
             replay.scratch(game, overlay)
             self.assertEqual((game / "Profiles/save").read_text(), "recorded")
-            self.assertEqual((game / "bw1-registry.txt").read_text(), "")
+            # The first recording of a campaign has no registry, and the original shows version 1.00 then.
+            version = b"GameVersion".hex() + " 4 64000000\n"
+            self.assertTrue((game / "bw1-registry.txt").read_text().endswith(version))
             (game / "Profiles/save").write_text("updated")
             (game / "bw1-registry.txt").write_text("updated")
             self.assertEqual(save.read_text(), "recorded")
@@ -334,7 +336,9 @@ class FrameReplayTest(unittest.TestCase):
 [HKEY_LOCAL_MACHINE\Setup]
 @=hex(1):e9,00
 ''')
+        game = "536f6674776172655c4c696f6e686561642053747564696f73204c74645c426c61636b2026205768697465"
         self.assertEqual(replay.native_registry(overlay).splitlines(), [
+            f"value CU {game} 47616d6556657273696f6e 4 64000000",
             "key CU 50726f66696c65",
             "value CU 50726f66696c65 4e616d65 3 41000000",
             "value CU 50726f66696c65 436f756e74 4 78563412",
