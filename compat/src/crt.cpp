@@ -7,6 +7,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <math.h>
+#include <algorithm>
 #include <malloc/malloc.h>
 #include <string>
 #include <stdint.h>
@@ -158,6 +159,56 @@ extern "C" char* _strdup(const char* s)
 		memcpy(copy, s, len);
 	}
 	return copy;
+}
+
+// Equal elements end up in the order that MSVC's quicksort leaves them in, which the game depends on:
+// a town's strongest desire is the first of its sorted ones, also when they are all the same.
+extern "C" void bw1_qsort(void* base, size_t count, size_t width, int (*compare)(const void*, const void*))
+{
+	const size_t SelectionSortCount = 8;
+
+	auto swap = [width](char* a, char* b) {
+		if (a != b)
+			std::swap_ranges(a, a + width, b);
+	};
+	if (count < 2 || width == 0)
+		return;
+	char* first = (char*)base;
+	char* last = first + (count - 1) * width;
+	if (count <= SelectionSortCount)
+	{
+		for (; last > first; last -= width)
+		{
+			char* largest = first;
+			for (char* element = first + width; element <= last; element += width)
+			{
+				if (compare(element, largest) > 0)
+					largest = element;
+			}
+			swap(largest, last);
+		}
+		return;
+	}
+	// The middle element partitions the others from the first place.
+	swap(first + count / 2 * width, first);
+	char* low = first;
+	char* high = last + width;
+	for (;;)
+	{
+		do
+			low += width;
+		while (low <= last && compare(low, first) <= 0);
+		do
+			high -= width;
+		while (high > first && compare(high, first) >= 0);
+		if (high < low)
+			break;
+		swap(high, low);
+	}
+	swap(first, high);
+	bw1_qsort(first, (high - first) / width, width, compare);
+	if (low < last)
+		bw1_qsort(low, (last - low) / width + 1, width, compare);
 }
 
 // GameSpy's nonport.c defines its own copy on non-Windows targets.

@@ -102,6 +102,7 @@ endif()
 foreach(lib ${BW1_UNIT_LIBS})
   add_library(bw1_${lib} OBJECT ${BW1_UNITS_${lib}})
   target_link_libraries(bw1_${lib} PRIVATE bw1_decomp_flags)
+  target_compile_definitions(bw1_${lib} PRIVATE qsort=bw1_qsort)
 endforeach()
 # Other translation units call these inline/template functions by external name.
 # Keep the emitted definitions when Release optimization would inline every local use.
