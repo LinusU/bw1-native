@@ -248,6 +248,8 @@ std::string DefaultTimePicture(DWORD flags)
 
 extern "C" time_t bw1_time(time_t* destination)
 {
+	if (auto* replay = bw1::FrameReplay::Get())
+		replay->AwaitMoment(bw1::FrameReplay::kLocalTime);
 	const time_t seconds = WallTime().tv_sec;
 	if (destination)
 		*destination = seconds;
@@ -268,7 +270,7 @@ FILETIME bw1::FileTimeFromUnix(time_t seconds, long nanoseconds)
 extern "C" unsigned long WINAPI GetTickCount(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
-		return replay->TickMs();
+		return replay->ReadTickMs(__builtin_return_address(0));
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	// Win32 returns a DWORD that wraps every 49.7 days.
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
@@ -307,7 +309,7 @@ extern "C" void WINAPI Sleep(DWORD dwMilliseconds)
 		std::this_thread::yield();
 		return;
 	}
-	if (bw1::SleepReplayWorker(dwMilliseconds))
+	if (bw1::ReplaySleep(dwMilliseconds))
 		return;
 	if (dwMilliseconds == INFINITE)
 	{
@@ -353,6 +355,8 @@ extern "C" void WINAPI GetSystemTime(LPSYSTEMTIME lpSystemTime)
 
 extern "C" void WINAPI GetLocalTime(LPSYSTEMTIME lpSystemTime)
 {
+	if (auto* replay = bw1::FrameReplay::Get())
+		replay->AwaitMoment(bw1::FrameReplay::kLocalTime);
 	struct timeval now = WallTime();
 	struct tm tm;
 	localtime_r(&now.tv_sec, &tm);

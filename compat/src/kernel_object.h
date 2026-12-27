@@ -111,8 +111,14 @@ DWORD WaitForObjects(DWORD count, const HANDLE* handles, bool waitAll, DWORD mil
 // when body returns or ExitCurrentThread is called), or nullptr with the last error set.
 HANDLE StartThread(std::function<DWORD()> body, unsigned int stackSize);
 DWORD CurrentThreadId();
-// A positive Sleep on a replay worker yields to the presenting thread.
-bool SleepReplayWorker(DWORD milliseconds);
+// In a frame replay, sleeps on its clock and returns true.
+bool ReplaySleep(DWORD milliseconds);
+// In a frame replay the threads other than the first take turns. Each names the time at which it wants
+// the next one, which may change while it waits. This gives up the calling thread's turn until then.
+void ReplayWorkerUntil(std::function<uint64_t()> due);
+// The earliest of these times, and that thread's turn. Only for the game's first thread.
+uint64_t ReplayWorkerDue();
+void RunReplayWorker();
 // Records the exit code of the calling thread and signals its handle. Idempotent.
 void FinishCurrentThread(DWORD exitCode);
 // Finishes the calling thread and ends it. Never returns.

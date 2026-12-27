@@ -1,6 +1,7 @@
 // kernel32: critical sections, events, waits, thread handles and thread-local storage.
 #include <pthread.h>
 
+#include <algorithm>
 #include <chrono>
 #include <map>
 #include <mutex>
@@ -26,52 +27,45 @@ std::atomic<DWORD> g_nextThreadId{1000};
 thread_local ThreadObject* t_currentThread = nullptr;
 thread_local DWORD t_threadId = 0;
 
-// Only in replay mode, run game workers cooperatively. Both the music worker
-// (script-visible marker callbacks) and mouse poller normally wake on wall
-// time. Give each ready worker one turn per presentation, in creation order,
-// and wait for its next blocking call. All state uses the kernel mutex.
+// Only in replay mode, run all other threads cooperatively: the game's music
+// worker (script-visible marker callbacks) and mouse poller, the multimedia
+// timers and the mixer. They normally wake on wall time. Each gets its turn at
+// its deadline on the replay's clock, or once what it waits for is signalled,
+// and runs until its next blocking call. All state uses the kernel mutex.
 struct ReplayWorker
 {
-	uint64_t due = 0;
-	std::function<bool()> ready;
+	std::function<uint64_t()> due = [] { return uint64_t(0); };
 	bool running = false;
 };
 
 using Workers = std::map<DWORD, ReplayWorker>;
 Immortal<Workers> g_replayWorkers;
 
-void YieldWorker(std::unique_lock<std::mutex>& lock, DWORD milliseconds, std::function<bool()> ready = {})
+uint64_t DeadlineIn(DWORD milliseconds)
+{
+	return milliseconds == INFINITE ? UINT64_MAX : FrameReplay::Get()->Nanoseconds() + milliseconds * 1000000ull;
+}
+
+// Sleep ends on a tick of the system timer, a wait's timeout doesn't.
+uint64_t SleepDeadline(DWORD milliseconds)
+{
+	const uint64_t tick = 10000000;
+	// The thread was woken by such a tick itself and has run for a moment since, so an exact number of
+	// ticks is never enough.
+	return milliseconds == INFINITE ? UINT64_MAX : (DeadlineIn(milliseconds) / tick + 1) * tick;
+}
+
+void YieldWorker(std::unique_lock<std::mutex>& lock, std::function<uint64_t()> due)
 {
 	auto& worker = g_replayWorkers.get().at(t_threadId);
-	worker.due = milliseconds == INFINITE ? UINT64_MAX : GetTickCount64() + milliseconds;
-	worker.ready = std::move(ready);
+	worker.due = std::move(due);
 	worker.running = false;
 	g_kernelCondition.notify_all();
 	g_kernelCondition.wait(lock, [&] { return worker.running; });
-	worker.ready = {};
 }
 
-void RunWorkers(std::unique_lock<std::mutex>& lock, uint64_t now)
-{
-	auto& workers = g_replayWorkers.get();
-	for (auto it = workers.begin(); it != workers.end();)
-	{
-		auto& worker = it->second;
-		if (worker.due > now && (!worker.ready || !worker.ready()))
-		{
-			++it;
-			continue;
-		}
-		const DWORD id = it->first;
-		worker.running = true;
-		g_kernelCondition.notify_all();
-		g_kernelCondition.wait(lock, [&] {
-			auto found = workers.find(id);
-			return found == workers.end() || !found->second.running;
-		});
-		it = workers.upper_bound(id);
-	}
-}
+// How many of them wait for a critical section.
+int g_sectionWaiters = 0;
 
 struct ThreadStart
 {
@@ -116,18 +110,47 @@ std::recursive_mutex* MutexOf(LPCRITICAL_SECTION section)
 
 } // namespace
 
-void FrameReplay::DispatchWorkers()
+uint64_t ReplayWorkerDue()
 {
-	std::unique_lock<std::mutex> lock(g_kernelMutex);
-	RunWorkers(lock, GetTickCount64());
+	std::lock_guard<std::mutex> lock(g_kernelMutex);
+	uint64_t due = UINT64_MAX;
+	for (const auto& [id, worker] : g_replayWorkers.get())
+		due = std::min(due, worker.due());
+	return due;
 }
 
-bool SleepReplayWorker(DWORD milliseconds)
+void RunReplayWorker()
 {
-	if (!t_currentThread || !FrameReplay::Get())
-		return false;
 	std::unique_lock<std::mutex> lock(g_kernelMutex);
-	YieldWorker(lock, milliseconds);
+	auto& workers = g_replayWorkers.get();
+	auto next = std::min_element(workers.begin(), workers.end(),
+	                             [](const auto& a, const auto& b) { return a.second.due() < b.second.due(); });
+	const DWORD id = next->first;
+	next->second.running = true;
+	g_kernelCondition.notify_all();
+	g_kernelCondition.wait(lock, [&] {
+		auto found = workers.find(id);
+		return found == workers.end() || !found->second.running;
+	});
+}
+
+void ReplayWorkerUntil(std::function<uint64_t()> due)
+{
+	std::unique_lock<std::mutex> lock(g_kernelMutex);
+	YieldWorker(lock, std::move(due));
+}
+
+bool ReplaySleep(DWORD milliseconds)
+{
+	auto* replay = FrameReplay::Get();
+	if (!replay)
+		return false;
+	if (t_currentThread)
+	{
+		ReplayWorkerUntil([due = SleepDeadline(milliseconds)] { return due; });
+	}
+	else
+		replay->RunUntil(SleepDeadline(milliseconds));
 	return true;
 }
 
@@ -223,11 +246,16 @@ DWORD WaitForObjects(DWORD count, const HANDLE* handles, bool waitAll, DWORD mil
 	if (FrameReplay::Get() && milliseconds && !satisfied())
 	{
 		if (t_currentThread)
-			YieldWorker(lock, milliseconds, satisfied);
+			YieldWorker(lock, [&, due = DeadlineIn(milliseconds)] { return satisfied() ? 0 : due; });
 		else
-			// A synchronous join during shutdown has no more presentations.
-			// Allow sleeping workers to observe their stop event.
-			RunWorkers(lock, milliseconds == INFINITE ? UINT64_MAX - 1 : GetTickCount64() + milliseconds);
+		{
+			lock.unlock();
+			FrameReplay::Get()->RunUntil(DeadlineIn(milliseconds) - (milliseconds == INFINITE), [&] {
+				std::lock_guard<std::mutex> guard(g_kernelMutex);
+				return satisfied();
+			});
+			lock.lock();
+		}
 		if (milliseconds == INFINITE)
 			g_kernelCondition.wait(lock, satisfied);
 		else if (!satisfied())
@@ -344,8 +372,8 @@ void ExitCurrentThread(DWORD exitCode)
 using namespace bw1;
 
 /* ---------------------------------------------------------------------------------------------
- * Critical sections. The struct's DebugInfo holds a heap recursive mutex; the other fields are
- * kept only so that the struct looks initialised to code that inspects it.
+ * Critical sections. The struct's DebugInfo holds a heap recursive mutex. RecursionCount counts how
+ * often its owner has entered it; the other fields only make it look initialised to code that inspects it.
  * ------------------------------------------------------------------------------------------- */
 
 extern "C" void WINAPI InitializeCriticalSection(LPCRITICAL_SECTION lpCriticalSection)
@@ -374,17 +402,42 @@ extern "C" DWORD WINAPI SetCriticalSectionSpinCount(LPCRITICAL_SECTION lpCritica
 
 extern "C" void WINAPI EnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection)
 {
-	MutexOf(lpCriticalSection)->lock();
+	std::recursive_mutex* mutex = MutexOf(lpCriticalSection);
+	if (auto* replay = FrameReplay::Get(); replay && !mutex->try_lock())
+	{
+		// A replay runs one thread at a time, so the owner must get its turn.
+		auto released = [&] { return lpCriticalSection->RecursionCount == 0; };
+		if (t_currentThread)
+		{
+			std::unique_lock<std::mutex> lock(g_kernelMutex);
+			++g_sectionWaiters;
+			YieldWorker(lock, [&] { return released() ? 0 : UINT64_MAX; });
+			--g_sectionWaiters;
+		}
+		else
+			replay->RunUntil(UINT64_MAX - 1, released);
+		mutex->lock();
+	}
+	else if (!replay)
+		mutex->lock();
+	++lpCriticalSection->RecursionCount;
 }
 
 extern "C" BOOL WINAPI TryEnterCriticalSection(LPCRITICAL_SECTION lpCriticalSection)
 {
-	return MutexOf(lpCriticalSection)->try_lock() ? TRUE : FALSE;
+	if (!MutexOf(lpCriticalSection)->try_lock())
+		return FALSE;
+	++lpCriticalSection->RecursionCount;
+	return TRUE;
 }
 
 extern "C" void WINAPI LeaveCriticalSection(LPCRITICAL_SECTION lpCriticalSection)
 {
+	--lpCriticalSection->RecursionCount;
 	MutexOf(lpCriticalSection)->unlock();
+	// The multimedia timers' thread has the highest priority, so it goes on at once.
+	if (auto* replay = FrameReplay::Get(); replay && !t_currentThread && g_sectionWaiters)
+		replay->RunUntil(replay->Nanoseconds());
 }
 
 extern "C" void WINAPI DeleteCriticalSection(LPCRITICAL_SECTION lpCriticalSection)
@@ -416,6 +469,9 @@ extern "C" BOOL WINAPI SetEvent(HANDLE hEvent)
 		return FALSE;
 	}
 	SetObjectSignaled(object, true);
+	// A thread waiting for the event runs at once, not when time next advances.
+	if (auto* replay = FrameReplay::Get(); replay && !t_currentThread)
+		replay->RunUntil(replay->Nanoseconds());
 	return TRUE;
 }
 

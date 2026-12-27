@@ -1,5 +1,6 @@
 // The Win32 message queue: posted messages, timers, the synthesised WM_PAINT, and the Peek/Get/Dispatch loop.
 // SDL events are fed in by Pump() (user32_input.cpp).
+#include "frame_replay.h"
 #include "user32_internal.h"
 
 #include <chrono>
@@ -55,7 +56,8 @@ MSG Make(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 	msg.wParam = wParam;
 	msg.lParam = lParam;
 	// Mouse callbacks compare message times against the game clock.
-	msg.time = (DWORD)GetTickCount();
+	auto* replay = FrameReplay::Get();
+	msg.time = replay ? replay->MessageMs() : (DWORD)GetTickCount();
 	POINT cursor;
 	GetCursorPos(&cursor);
 	msg.pt = cursor;

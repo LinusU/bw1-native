@@ -2,8 +2,12 @@
 // the UI thread consumes the corresponding batches only once, even on repeated pumps.
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -33,11 +37,13 @@ public:
 		return second - first <= hz / 2;
 	}
 
-	uint64_t Nanoseconds() const
-	{
-		const auto n = Frame();
-		return times.empty() ? uint64_t(n) * 1000000000 / hz : times[n];
-	}
+	// The replay's clock. It advances with the game's own clock reads and with each presentation.
+	uint64_t Nanoseconds() const { return clock.load(); }
+	// Advances the clock, running the other threads that are due until then in the order of their
+	// deadlines. Only for the game's first thread.
+	void RunUntil(uint64_t ns);
+	// The same, but stops once the condition holds.
+	void RunUntil(uint64_t ns, const std::function<bool()>& done);
 	uint64_t TickMs() const
 	{
 		// Drydock starts at ten minutes of uptime with a 10 ms timer period.
@@ -48,18 +54,56 @@ public:
 		// nearest millisecond before applying the guest tick period.
 		return times.empty() ? ns / 1000000 : 600000 + (ns + 500000) / 10000000 * 10;
 	}
+	// Drydock stamps messages in whole milliseconds, not in timer periods. Input
+	// arrives with the presentation, before the game reads the clock again.
+	uint32_t MessageMs() const { return times.empty() ? TickMs() : 600000 + times[Frame()] / 1000000; }
+	// GetTickCount. The first thread gets the clock reads of BW1_CLOCK_READS, if set.
+	uint64_t ReadTickMs(const void* caller);
+	// Something the original did that its log of clock reads shows: a clock read of one of its DLLs, by its
+	// return address, a call logged with --log-calls, by the called address, or one of these.
+	enum Moment : uint32_t
+	{
+		kTimerStart, // timeSetEvent
+		kLocalTime,  // GetLocalTime, also in time()
+	};
+	// The threads of the original: the game's first, the one that runs multimedia timers, that of the
+	// mixer, and those of the game.
+	enum Thread
+	{
+		kFirst,
+		kTimers,
+		kMixer,
+		kWorker,
+	};
+	// When the original next did this on such a thread, or 0 if that isn't recorded.
+	uint64_t NextMoment(uint32_t moment, Thread thread) const;
+	// Called where the original did this, which shows how long the calling thread had been busy. The first
+	// thread advances the clock to the recorded time, unless the game itself read the clock or presented
+	// before that. A worker waits for it, unless it is too far off to be the same.
+	void AwaitMoment(uint32_t moment);
 	unsigned limit, hz;
 	bool doubleClicks;
 	std::vector<Event> events;
 
 private:
 	explicit FrameReplay(const char* path);
-	void AdvanceAudio();
-	void DispatchTimers();
-	void DispatchWorkers();
+	std::atomic<uint64_t> clock{0};
 	std::atomic<unsigned> frame{0};
 	std::vector<unsigned> captures;
 	std::vector<uint64_t> times;
+	// The recorded clock reads of each frame, and the next one to give out.
+	struct Read
+	{
+		uint64_t ns;
+		uint32_t ms;
+		bool texture;
+	};
+	std::vector<std::vector<Read>> reads;
+	std::map<std::pair<uint32_t, Thread>, std::vector<uint64_t>> moments;
+	unsigned readFrame = 0;
+	size_t readIndex = 0;
+	// BW1_LOG_CLOCK_READS: the same records for this run, callers as offsets into the executable.
+	FILE* readLog = nullptr;
 	std::string directory;
 };
 } // namespace bw1

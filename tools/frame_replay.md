@@ -231,13 +231,15 @@ the virtual cursor leaves the desktop pointer alone. The renderer reads
 back requested images before advancing the counter. At the limit the runner
 stops without requesting a save.
 
-On each native replay presentation the software mixer renders the elapsed
-samples, multimedia timers deliver due callbacks, and ready game workers
-run in creation order until their next blocking call. This keeps speech
-completion and music markers on the same clock as the scripts. The recording
-has no calendar date, so calendar reads start at 2001-06-03 08:00 UTC, as in
-Drydock, and advance by the frame clock. Depth reads for sun visibility wait for the current
-frame. These controls apply only to headless frame playback.
+In a native replay the clock advances with each presentation, and with
+each clock read if those were recorded. The threads take turns on it. The
+game's workers, the multimedia timers and the mixer each run at their
+deadline, or once what they wait for is signalled, until their next blocking
+call. This keeps speech completion and music markers on the same clock as
+the scripts. The recording has no calendar date, so calendar reads start
+at 2001-06-03 08:00 UTC, as in Drydock, and advance by the replay's clock.
+Depth reads for sun visibility wait for the current frame. These controls
+apply only to headless frame playback.
 The repeat check targets a single build, host and data set.
 
 Only `frames.json` and `overlay-start/` are needed from the extracted recording

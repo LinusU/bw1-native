@@ -1,14 +1,24 @@
 #include "frame_replay.h"
+#include "kernel_object.h"
 #include "headless.h"
 
+#include <dlfcn.h>
+#include <pthread.h>
+
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 
 namespace bw1
 {
+// Return addresses of clock reads in the original: LH3DTexture::Activate and the mixer's thread.
+static constexpr uint32_t kReadByTexture = 0x00838308;
+static constexpr uint32_t kReadByMixer = 0x1802d5b8;
+
 FrameReplay* FrameReplay::Get()
 {
 	static FrameReplay* replay = []() -> FrameReplay* {
@@ -56,8 +66,153 @@ FrameReplay::FrameReplay(const char* path)
 	if (!std::is_sorted(captures.begin(), captures.end()) || captures.empty() || captures.front() == 0 ||
 	    !std::is_sorted(events.begin(), events.end(), [](const Event& x, const Event& y) { return x.after < y.after; }))
 		invalid();
+	// Drydock's --log-clock-reads: time in nanoseconds (64 bits), frame, milliseconds, caller, thread and
+	// kind. The game's DLLs, which are loaded above the program, read the clock too. Their replacements
+	// here don't, but can ask when the originals did.
+	if (const char* clock = getenv("BW1_CLOCK_READS"); clock && *clock)
+	{
+		std::ifstream log(clock, std::ios::binary);
+		if (!log)
+			invalid();
+		std::array<uint32_t, 7> read;
+		uint32_t mixer = 0;
+		while (log.read(reinterpret_cast<char*>(read.data()), sizeof(read)))
+		{
+			const uint64_t ns = read[0] | uint64_t(read[1]) << 32;
+			enum Kind
+			{
+				kTicks,
+				kLocalTimeRead,
+				kTimerStarted,
+				kCalled,
+			};
+			if (read[6] == kLocalTimeRead)
+				read[4] = kLocalTime;
+			else if (read[6] == kTimerStarted)
+				read[4] = kTimerStart;
+			if (read[6] != kTicks || read[4] >= 0x10000000)
+			{
+				if (read[4] == kReadByMixer)
+					mixer = read[5];
+				const Thread thread = read[5] <= kTimers ? Thread(read[5]) : read[5] == mixer ? kMixer : kWorker;
+				moments[{read[4], thread}].push_back(ns);
+				continue;
+			}
+			if (read[2] >= reads.size())
+				reads.resize(read[2] + 1);
+			reads[read[2]].push_back({ns, read[3], read[4] == kReadByTexture});
+		}
+	}
+	if (const char* log = getenv("BW1_LOG_CLOCK_READS"); log && *log && !(readLog = fopen(log, "wb")))
+		invalid();
 	// The singleton outlives the game's shutdown handlers.
 	std::atexit([] { fprintf(stderr, "bw1-frame: exited at %u\n", FrameReplay::Get()->Frame()); });
+}
+
+// Whether a clock read comes from LH3DTexture::Activate.
+static bool ReadsForTexture(const void* caller)
+{
+	static std::map<const void*, bool> callers;
+	auto [found, added] = callers.try_emplace(caller);
+	Dl_info info;
+	if (added && dladdr(caller, &info) && info.dli_sname)
+		found->second = strcmp(info.dli_sname, "_ZN11LH3DTexture8ActivateEi") == 0;
+	return found->second;
+}
+
+uint64_t FrameReplay::ReadTickMs(const void* caller)
+{
+	if (!pthread_main_np())
+		return TickMs();
+	const unsigned now = Frame();
+	if (readFrame != now)
+	{
+		readFrame = now;
+		readIndex = 0;
+	}
+	uint64_t ms = TickMs();
+	if (now < reads.size() && !reads[now].empty())
+	{
+		// The game reads the clock each time it changes the texture. How often it does depends on the order
+		// in which it draws, so those reads are only matched between the others. Reads beyond the recorded
+		// ones repeat the last.
+		const std::vector<Read>& recorded = reads[now];
+		const bool texture = ReadsForTexture(caller);
+		while (!texture && readIndex < recorded.size() && recorded[readIndex].texture)
+			++readIndex;
+		if (readIndex < recorded.size() && recorded[readIndex].texture == texture)
+			++readIndex;
+		if (readIndex > 0)
+		{
+			RunUntil(recorded[readIndex - 1].ns);
+			ms = recorded[readIndex - 1].ms;
+		}
+	}
+	if (readLog)
+	{
+		static const Dl_info image = [] {
+			Dl_info info{};
+			dladdr(reinterpret_cast<const void*>(&FrameReplay::Get), &info);
+			return info;
+		}();
+		const uint64_t ns = Nanoseconds();
+		const uint32_t record[] = {uint32_t(ns), uint32_t(ns >> 32), now, uint32_t(ms),
+		                           uint32_t(uintptr_t(caller) - uintptr_t(image.dli_fbase)), 0, 0};
+		fwrite(record, sizeof(record), 1, readLog);
+	}
+	return ms;
+}
+
+uint64_t FrameReplay::NextMoment(uint32_t moment, Thread thread) const
+{
+	auto found = moments.find({moment, thread});
+	if (found == moments.end())
+		return 0;
+	auto next = std::upper_bound(found->second.begin(), found->second.end(), Nanoseconds());
+	return next == found->second.end() ? 0 : *next;
+}
+
+void FrameReplay::AwaitMoment(uint32_t moment)
+{
+	if (!pthread_main_np())
+	{
+		const uint64_t busy = 50000000;
+		if (const uint64_t next = NextMoment(moment, kWorker); next != 0 && next - Nanoseconds() < busy)
+			ReplayWorkerUntil([next] { return next; });
+		return;
+	}
+	const uint64_t next = NextMoment(moment, kFirst);
+	const unsigned now = Frame();
+	if (next == 0 || (now + 1 < times.size() && next > times[now + 1]))
+		return;
+	if (now < reads.size())
+	{
+		auto read = reads[now].begin() + (readFrame == now ? readIndex : 0);
+		read = std::find_if(read, reads[now].end(), [](const Read& r) { return !r.texture; });
+		if (read != reads[now].end() && next > read->ns)
+			return;
+	}
+	RunUntil(next);
+}
+
+void FrameReplay::RunUntil(uint64_t ns)
+{
+	RunUntil(ns, [] { return false; });
+}
+
+void FrameReplay::RunUntil(uint64_t ns, const std::function<bool()>& done)
+{
+	while (!done())
+	{
+		const uint64_t due = ReplayWorkerDue();
+		if (due > ns)
+		{
+			clock = std::max(clock.load(), ns);
+			break;
+		}
+		clock = std::max(clock.load(), due);
+		RunReplayWorker();
+	}
 }
 
 std::string FrameReplay::CapturePath() const
@@ -75,9 +230,7 @@ void FrameReplay::Presented()
 	unsigned now = ++frame;
 	// Speech completion and video callbacks affect script branching. Advance
 	// those clocks on the presenting thread before servicing the next frame.
-	AdvanceAudio();
-	DispatchTimers();
-	DispatchWorkers();
+	RunUntil(times.empty() ? uint64_t(now) * 1000000000 / hz : times[now]);
 	if (now % 300 == 0 || now == limit)
 		fprintf(stderr, "bw1-frame: presented %u of %u\n", now, limit);
 	// Like Drydock's bounded run, end immediately after the final readback.
@@ -90,3 +243,11 @@ void FrameReplay::Presented()
 	}
 }
 } // namespace bw1
+
+// The compiler step in tools/x87_single.py calls this in the functions where it matters how far the other
+// threads of the original had come.
+extern "C" void bw1_replay_call(uint32_t address)
+{
+	if (auto* replay = bw1::FrameReplay::Get())
+		replay->AwaitMoment(address);
+}

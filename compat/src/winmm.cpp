@@ -2,8 +2,10 @@
 // calls. Timers run on one shared dispatcher thread. waveOut volume is stored but not applied to the
 // output. The devices the game probes for (microphone, CD audio, mixer) are reported absent.
 #include "frame_replay.h"
+#include "kernel_object.h"
 #include <mmsystem.h>
 
+#include <algorithm>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -109,6 +111,34 @@ void RunDispatcher()
 	}
 }
 
+// The same thread in a frame replay, on its clock.
+DWORD RunReplayTimers()
+{
+	TimerState& timers = Timers();
+	auto next = [&] {
+		return std::min_element(timers.events.begin(), timers.events.end(),
+		                        [](const auto& a, const auto& b) { return a.second.due < b.second.due; });
+	};
+	for (;;)
+	{
+		bw1::ReplayWorkerUntil([&] {
+			std::lock_guard<std::mutex> lock(timers.mutex);
+			return timers.events.empty() ? UINT64_MAX : (uint64_t)next()->second.due.time_since_epoch().count();
+		});
+		std::unique_lock<std::mutex> lock(timers.mutex);
+		const Clock::time_point now(Clock::duration(bw1::FrameReplay::Get()->Nanoseconds()));
+		auto due = next();
+		const auto [id, event] = *due;
+		// Missed ticks are skipped, not fired as a burst.
+		if (event.periodic)
+			due->second.due = event.due + event.period > now ? event.due + event.period : now + event.period;
+		else
+			timers.events.erase(due);
+		lock.unlock();
+		event.callback(id, 0, event.user, 0, 0);
+	}
+}
+
 // waveOut has one device, which the game addresses through WAVE_MAPPER. Its volume is kept here.
 DWORD waveOutVolume = 0xFFFFFFFF;
 
@@ -140,40 +170,12 @@ DWORD DwordAt(const MemoryFile* file, int64_t offset)
 
 } // namespace
 
-// All deadlines before this presentation have elapsed. Deliver them in
-// deadline order (then timer ID), without a worker racing the game thread.
-void bw1::FrameReplay::DispatchTimers()
-{
-	TimerState& timers = Timers();
-	std::unique_lock<std::mutex> lock(timers.mutex);
-	const auto now = Clock::time_point(std::chrono::nanoseconds(Nanoseconds()));
-	for (;;)
-	{
-		auto next = timers.events.end();
-		for (auto it = timers.events.begin(); it != timers.events.end(); ++it)
-		{
-			if (it->second.due <= now && (next == timers.events.end() || it->second.due < next->second.due))
-				next = it;
-		}
-		if (next == timers.events.end())
-			return;
-		const auto [id, event] = *next;
-		if (event.periodic)
-			next->second.due += event.period;
-		else
-			timers.events.erase(next);
-		lock.unlock();
-		event.callback(id, 0, event.user, 0, 0);
-		lock.lock();
-	}
-}
-
 // Timers
 
 DWORD WINAPI timeGetTime(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
-		return replay->TickMs();
+		return replay->ReadTickMs(__builtin_return_address(0));
 	static const Clock::time_point start = Clock::now();
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 }
@@ -194,13 +196,20 @@ MMRESULT WINAPI timeSetEvent(UINT uDelay, UINT uResolution, LPTIMECALLBACK fptc,
 	}
 	// uResolution is a hint only: deadlines are kept on the steady clock, which is finer than 1 ms.
 
+	auto* replay = bw1::FrameReplay::Get();
+	if (replay)
+	{
+		replay->AwaitMoment(bw1::FrameReplay::kTimerStart);
+	}
 	TimerState& timers = Timers();
 	std::lock_guard<std::mutex> lock(timers.mutex);
-	auto* replay = bw1::FrameReplay::Get();
-	if (!replay && !timers.dispatcherStarted)
+	if (!timers.dispatcherStarted)
 	{
 		timers.dispatcherStarted = true;
-		std::thread(RunDispatcher).detach();
+		if (replay)
+			CloseHandle(bw1::StartThread(RunReplayTimers, 0));
+		else
+			std::thread(RunDispatcher).detach();
 	}
 	UINT id = timers.nextId++;
 	Clock::duration period = std::chrono::milliseconds(uDelay);

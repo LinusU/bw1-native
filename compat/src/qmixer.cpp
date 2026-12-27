@@ -7,6 +7,7 @@
 // held meanwhile. Waves are decoded to 16-bit PCM on open and resampled
 // linearly while mixing.
 #include "frame_replay.h"
+#include "kernel_object.h"
 #include <SDL3/SDL.h>
 
 #include <atomic>
@@ -98,6 +99,17 @@ struct HQMIXER__
 	std::vector<Channel>      channels;
 	std::vector<Notification> pending;
 	std::vector<float>        mixBuffer;
+
+	// Frame replays have no device. They follow the original's: a ring of one second which a thread
+	// refills every 50 ms, as does each pump and each play.
+	bool                      playing;   // the ring is stopped while no channel plays
+	uint64_t                  playedAt;  // when it was started, in nanoseconds
+	uint64_t                  playFrame; // and from which frame
+	uint64_t                  writeFrame;
+	uint64_t                  aheadMs;   // how much of it is mixed ahead of the device
+	uint64_t                  refilledMs;
+	uint64_t                  silentMs;  // added up since the last sound
+	uint64_t                  refillAt;
 };
 
 namespace
@@ -360,10 +372,6 @@ void MixChannel(HQMIXER__* mixer, DWORD index, float* out, DWORD frames)
 
 		double rate = ch.frequency != 0 ? ch.frequency : wave->pcm.wf.nSamplesPerSec;
 		e.pos += rate / mixer->rate;
-		if (!Wrap(e, wave->data->frames))
-		{
-			FinishFront(mixer, index); // finished on the frame it ran out, not a frame later
-		}
 	}
 }
 
@@ -705,6 +713,49 @@ const char* ErrorName(MMRESULT error)
 
 namespace
 {
+// Return addresses of QMixer.dll's clock reads: when it starts its thread, when that wakes, when it is
+// asked for a channel's parameters and when the ring is refilled, which playing a sound does first.
+const uint32_t kReadByInit = 0x1802d4ed;
+const uint32_t kReadByRefill = 0x1802d5b8;
+const uint32_t kReadByGetParams = 0x180019eb;
+const uint32_t kReadByPlay = 0x18027508;
+// Where it plays and stops the ring's DirectSound buffer.
+const uint32_t kDevicePlay = 0x1802897b;
+const uint32_t kDeviceStop = 0x18028bdd;
+const uint64_t kRefillPeriod = 50000000;
+const uint64_t kFirstLatencyMs = 200;
+const uint64_t kLatencyMs = 100;
+const uint64_t kSilenceMs = 1000;
+
+// The game decodes a sound just before it asks about a channel for it, which takes the original far longer.
+// A replay's clock only shows that through the DLL's own reads.
+void WaitForRead(uint32_t caller)
+{
+	if (auto* replay = bw1::FrameReplay::Get())
+	{
+		replay->AwaitMoment(caller);
+	}
+}
+
+// When the original played or stopped its device, which it did some time after mixing. The ring's position
+// counts from then.
+uint64_t DeviceTime(uint32_t call)
+{
+	auto*          replay = bw1::FrameReplay::Get();
+	const uint64_t now = replay->Nanoseconds();
+	const uint64_t mixing = 10000000;
+	uint64_t       time = UINT64_MAX;
+	for (auto thread : {bw1::FrameReplay::kFirst, bw1::FrameReplay::kTimers, bw1::FrameReplay::kMixer,
+	                    bw1::FrameReplay::kWorker})
+	{
+		if (const uint64_t next = replay->NextMoment(call, thread))
+		{
+			time = std::min(time, next);
+		}
+	}
+	return time - now < mixing ? time : now;
+}
+
 // Calls the callbacks of everything queued, with no lock held.
 void Notify(HQMIXER__* mixer)
 {
@@ -721,31 +772,91 @@ void Notify(HQMIXER__* mixer)
 		}
 	}
 }
-} // namespace
 
-// Keep the real mixer and its completion notifications in headless replays.
-// The dummy SDL driver would still consume samples according to wall time.
-void bw1::FrameReplay::AdvanceAudio()
+// Brings the ring of a frame replay up to now. A sound ends when its last frame has been mixed, so how
+// far ahead that happens decides when the game notices.
+void Refill(HQMIXER__* mixer)
 {
-	HQMIXER__* mixer = g_session.load();
-	if (!mixer)
-		return;
-	std::lock_guard<std::mutex> guard(mixer->lock);
-	// Subtract successive endpoints so fractional rates never drift.
-	auto sampleAt = [&](unsigned frame) -> uint64_t {
-		if (times.empty())
-			return uint64_t(frame) * mixer->rate / hz;
-		const auto ns = times[frame];
-		return ns / 1000000000 * mixer->rate + ns % 1000000000 * mixer->rate / 1000000000;
-	};
-	const unsigned frame = Frame();
-	const DWORD samples = sampleAt(frame) - sampleAt(frame - 1);
-	if (samples)
+	auto* replay = bw1::FrameReplay::Get();
+	if (!replay)
 	{
-		mixer->mixBuffer.resize(samples * kOutputChannels);
-		Mix(mixer, mixer->mixBuffer.data(), samples);
+		return;
+	}
+	std::lock_guard<std::mutex> guard(mixer->lock);
+	auto sounding = [&] {
+		return mixer->active && std::any_of(mixer->channels.begin(), mixer->channels.end(),
+		                                    [](const Channel& ch) { return !ch.queue.empty() && !ch.paused; });
+	};
+	// Positions are kept in whole blocks of 16 bytes.
+	const uint64_t block = 4;
+	const uint64_t ring = mixer->rate / block * block;
+	// It starts out cautious, then cuts its latency little by little.
+	if (replay->TickMs() - mixer->refilledMs > 5 && mixer->playing && mixer->aheadMs > kLatencyMs)
+	{
+		--mixer->aheadMs;
+	}
+	mixer->refilledMs = replay->TickMs();
+	const uint64_t ahead = mixer->aheadMs * mixer->rate / 1000;
+	const uint64_t deviceAhead = mixer->rate / 100;
+	auto align = [&](uint64_t frame) { return (frame + block - 1) / block * block; };
+	auto mix = [&](uint64_t frames) {
+		mixer->mixBuffer.resize(frames * kOutputChannels);
+		Mix(mixer, mixer->mixBuffer.data(), (DWORD)frames);
+		mixer->writeFrame = (mixer->writeFrame + frames) % ring;
+	};
+	auto played = [&](uint64_t time) {
+		const uint64_t ns = std::max(time, mixer->playedAt) - mixer->playedAt;
+		return mixer->playFrame + ns / 1000000000 * mixer->rate + ns % 1000000000 * mixer->rate / 1000000000;
+	};
+	bool mixed = false;
+	if (mixer->playing)
+	{
+		const uint64_t end = align((played(replay->Nanoseconds()) + deviceAhead) % ring) + ahead;
+		if (const uint64_t frames = (end + ring - mixer->writeFrame) % ring)
+		{
+			mix(frames);
+			mixed = true;
+		}
+	}
+	else if (sounding())
+	{
+		mixer->writeFrame = align(mixer->playFrame) % ring;
+		mix(ahead);
+		mixed = true;
+		mixer->playedAt = DeviceTime(kDevicePlay);
+		mixer->playing = true;
+	}
+	// The device is stopped after a number of silent refills. Stopping doesn't clear the count, so a very
+	// short sound can stop it again at once.
+	if (mixed)
+	{
+		mixer->silentMs = sounding() ? 0 : mixer->silentMs + mixer->aheadMs;
+	}
+	if (mixed && mixer->silentMs >= kSilenceMs)
+	{
+		mixer->playing = false;
+		mixer->playFrame = played(DeviceTime(kDeviceStop)) % ring;
 	}
 }
+
+// The mixer's thread in a frame replay.
+DWORD RunReplayMixer()
+{
+	auto* replay = bw1::FrameReplay::Get();
+	for (;;)
+	{
+		bw1::ReplayWorkerUntil([] {
+			HQMIXER__* mixer = g_session.load();
+			return mixer ? mixer->refillAt : UINT64_MAX;
+		});
+		HQMIXER__* mixer = g_session.load();
+		Refill(mixer);
+		Notify(mixer);
+		const uint64_t recorded = replay->NextMoment(kReadByRefill, bw1::FrameReplay::kMixer);
+		mixer->refillAt = recorded ? recorded : replay->Nanoseconds() + kRefillPeriod;
+	}
+}
+} // namespace
 
 // --- Session ---------------------------------------------------------------------------------------
 
@@ -803,7 +914,17 @@ HQMIXER QSWaveMixInitEx(QMIXCONFIG* config)
 
 	if (replay)
 	{
+		auto* clock = bw1::FrameReplay::Get();
+		clock->RunUntil(clock->NextMoment(kReadByInit, bw1::FrameReplay::kFirst));
+		mixer->refillAt = clock->Nanoseconds() + kRefillPeriod;
+		mixer->aheadMs = kFirstLatencyMs;
 		g_session.store(mixer);
+		static bool started = false;
+		if (!started)
+		{
+			started = true;
+			CloseHandle(bw1::StartThread(RunReplayMixer, 0));
+		}
 		return mixer;
 	}
 
@@ -850,6 +971,8 @@ MMRESULT QSWaveMixActivate(HQMIXER mixer, BOOL active)
 		std::lock_guard<std::mutex> guard(mixer->lock);
 		mixer->active = active != FALSE; // inactive sessions output silence and hold their playback
 	}
+	Refill(mixer);
+	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
 
@@ -933,6 +1056,7 @@ void QSWaveMixPump(void)
 	{
 		return;
 	}
+	Refill(mixer);
 	Notify(mixer);
 }
 
@@ -955,6 +1079,7 @@ MMRESULT QSWaveMixGetChannelParams(HQMIXER mixer, DWORD channel, QMIX_CHANNEL_PA
 	{
 		return Fail(MMSYSERR_INVALHANDLE);
 	}
+	WaitForRead(kReadByGetParams);
 	std::lock_guard<std::mutex> guard(mixer->lock);
 	Channel* ch = FindChannel(mixer, channel);
 	if (ch == NULL || params == NULL)
@@ -1094,6 +1219,8 @@ MMRESULT QSWaveMixRestartChannel(HQMIXER mixer, DWORD channel, DWORD flags)
 		}
 		ch->paused = false;
 	}
+	Refill(mixer);
+	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
 
@@ -1462,6 +1589,7 @@ MMRESULT QSWaveMixPlayEx(HQMIXER mixer, DWORD channel, DWORD flags, MIXWAVE* wav
 		return Fail(MMSYSERR_INVALPARAM);
 	}
 
+	WaitForRead(kReadByPlay);
 	Entry entry;
 	entry.wave = wave;
 	entry.pos = 0;
@@ -1510,6 +1638,8 @@ MMRESULT QSWaveMixPlayEx(HQMIXER mixer, DWORD channel, DWORD flags, MIXWAVE* wav
 		}
 	}
 	// A replaced sound's callback precedes the caller's own bookkeeping for the new one.
+	Notify(mixer);
+	Refill(mixer);
 	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
