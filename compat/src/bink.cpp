@@ -26,8 +26,8 @@ struct BINK
 	SwsContext* conversion = nullptr;
 	BINKSUMMARY info{};
 	uint32_t target = 1, decoded = 0;
-	uint64_t start = 0;
-	unsigned lastPresentation = 0;
+	// Bink keeps time in milliseconds, from a frame that was on time.
+	uint32_t syncTime = 0, syncFrame = 0;
 
 	~BINK()
 	{
@@ -62,6 +62,23 @@ struct BINK
 		info.FileFrameRate = info.FrameRate = stream->time_base.den;
 		info.FileFrameRateDiv = info.FrameRateDiv = stream->time_base.num;
 		return true;
+	}
+
+	static uint32_t Milliseconds()
+	{
+		auto* replay = bw1::FrameReplay::Get();
+		return (replay ? replay->Nanoseconds() : SDL_GetTicksNS()) / 1000000;
+	}
+
+	void Synchronize(uint32_t now)
+	{
+		syncTime = now;
+		syncFrame = info.TotalPlayedFrames - 1;
+	}
+
+	uint32_t FramesMs(uint32_t frames) const
+	{
+		return uint64_t(frames) * 1000 * info.FrameRateDiv / info.FrameRate;
 	}
 
 	bool Decode()
@@ -109,11 +126,9 @@ extern "C" int32_t BinkDoFrame(HBINK b)
 		SDL_Log("bink: decode failed at frame %u", b->target);
 		return 1;
 	}
-	if (auto* replay = bw1::FrameReplay::Get())
-		b->lastPresentation = replay->Frame();
-	else if (!b->info.TotalPlayedFrames)
-		b->start = SDL_GetTicksNS();
 	++b->info.TotalPlayedFrames;
+	if (!b->syncTime)
+		b->Synchronize(BINK::Milliseconds());
 	return 0;
 }
 
@@ -127,13 +142,16 @@ extern "C" int32_t BinkWait(HBINK b)
 {
 	if (!b->info.TotalPlayedFrames)
 		return 0;
-	// The game waits for a new movie frame before presenting. A replay's
-	// clock cannot advance inside that loop. Timer callbacks can also poll
-	// repeatedly in a single presentation and must not consume extra frames.
-	if (auto* replay = bw1::FrameReplay::Get())
-		return replay->Frame() == b->lastPresentation;
-	const uint64_t due = av_rescale(b->info.TotalPlayedFrames, 1000000000LL * b->info.FrameRateDiv, b->info.FrameRate);
-	return SDL_GetTicksNS() - b->start < due;
+	const uint32_t now = BINK::Milliseconds();
+	if (!b->syncTime)
+		b->Synchronize(now);
+	const uint32_t elapsed = now - b->syncTime, due = b->FramesMs(b->info.TotalPlayedFrames - b->syncFrame);
+	if (elapsed < due)
+		return 1;
+	// Catch up by showing frames early, but not by more than two.
+	if (elapsed - due > b->FramesMs(2))
+		b->Synchronize(now);
+	return 0;
 }
 
 extern "C" int32_t BinkCopyToBuffer(HBINK b, void* dest, int32_t pitch, uint32_t height, uint32_t x, uint32_t y,
@@ -166,6 +184,7 @@ extern "C" void BinkGoto(HBINK b, uint32_t frame, int32_t)
 	{
 		b->target = frame;
 		b->info.TotalPlayedFrames = 0;
+		b->syncTime = 0;
 	}
 }
 extern "C" void BinkGetSummary(HBINK b, BINKSUMMARY* summary) { *summary = b->info; }
