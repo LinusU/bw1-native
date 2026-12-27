@@ -752,7 +752,13 @@ HRESULT Surface::Unlock(LPRECT)
 	{
 		MarkCPUWritten();
 		uniqueness_++;
+		// Writes to the primary surface go straight to the screen.
+		if (is_primary)
+			return PresentSurface(this, RECT{0, 0, w, h});
 	}
+	// Drydock presents the primary surface at each unlock, so a recording has a frame for this one too.
+	else if (is_primary && FrameReplay::Get())
+		return PresentSurface(this, RECT{0, 0, w, h});
 	return DD_OK;
 }
 
