@@ -161,6 +161,28 @@ extern "C" char* _strdup(const char* s)
 	return copy;
 }
 
+// The generator of MSVC's multithreaded runtime, with its own sequence in every thread. The game
+// places clouds and other scenery with fixed seeds, and scales results by the 15-bit RAND_MAX.
+// The executable and each of its DLLs had a runtime of their own, so that audio did not disturb
+// the game's sequence: CMakeLists.txt gives the units of each the functions named after it.
+#define BW1_RANDOM_NUMBERS(module)                                          \
+	static thread_local uint32_t randState_##module = 1;                    \
+	extern "C" void srand_##module(unsigned seed)                           \
+	{                                                                       \
+		randState_##module = seed;                                          \
+	}                                                                       \
+	extern "C" int rand_##module(void)                                      \
+	{                                                                       \
+		randState_##module = randState_##module * 214013 + 2531011;         \
+		return randState_##module >> 16 & RAND_MAX;                         \
+	}
+BW1_RANDOM_NUMBERS(runblack)
+BW1_RANDOM_NUMBERS(LHAudio)
+BW1_RANDOM_NUMBERS(LHDialog)
+BW1_RANDOM_NUMBERS(LHLog)
+BW1_RANDOM_NUMBERS(LHMultiplayer)
+#undef BW1_RANDOM_NUMBERS
+
 // Equal elements end up in the order that MSVC's quicksort leaves them in, which the game depends on:
 // a town's strongest desire is the first of its sorted ones, also when they are all the same.
 extern "C" void bw1_qsort(void* base, size_t count, size_t width, int (*compare)(const void*, const void*))

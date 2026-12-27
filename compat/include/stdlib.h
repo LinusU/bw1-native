@@ -5,6 +5,10 @@
 #include_next <stdlib.h>
 #include "bw1_crt.h"
 
+/* CMakeLists.txt replaces rand and srand in game units by MSVC's (compat/src/crt.cpp). */
+#undef RAND_MAX
+#define RAND_MAX 0x7fff
+
 /* Path component limits, defined by MSVC's <stdlib.h>. */
 #ifndef _MAX_PATH
 #define _MAX_PATH 260
