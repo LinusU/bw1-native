@@ -13,6 +13,10 @@
 #include <filesystem>
 #include <fstream>
 
+// src/replay_state.cpp and compat/src/crt.cpp
+extern "C" void bw1_replay_state(uint32_t (&state)[3]);
+extern "C" uint32_t bw1_rand_state(void);
+
 namespace bw1
 {
 // Return addresses of clock reads in the original: LH3DTexture::Activate and the mixer's thread.
@@ -104,6 +108,8 @@ FrameReplay::FrameReplay(const char* path)
 		}
 	}
 	if (const char* log = getenv("BW1_LOG_CLOCK_READS"); log && *log && !(readLog = fopen(log, "wb")))
+		invalid();
+	if (const char* log = getenv("BW1_STATE_LOG"); log && *log && !(stateLog = fopen(log, "w")))
 		invalid();
 	// The singleton outlives the game's shutdown handlers.
 	std::atexit([] { fprintf(stderr, "bw1-frame: exited at %u\n", FrameReplay::Get()->Frame()); });
@@ -228,6 +234,12 @@ std::string FrameReplay::CapturePath() const
 void FrameReplay::Presented()
 {
 	unsigned now = ++frame;
+	if (stateLog)
+	{
+		uint32_t state[3]{};
+		bw1_replay_state(state);
+		fprintf(stateLog, "%u %u %u %u %u\n", now, state[0], state[1], state[2], bw1_rand_state());
+	}
 	// Speech completion and video callbacks affect script branching. Advance
 	// those clocks on the presenting thread before servicing the next frame.
 	RunUntil(times.empty() ? uint64_t(now) * 1000000000 / hz : times[now]);

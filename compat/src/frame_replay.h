@@ -104,6 +104,8 @@ private:
 	size_t readIndex = 0;
 	// BW1_LOG_CLOCK_READS: the same records for this run, callers as offsets into the executable.
 	FILE* readLog = nullptr;
+	// BW1_STATE_LOG: after each presentation its number, the game's two random seeds, its turn and the seed of rand().
+	FILE* stateLog = nullptr;
 	std::string directory;
 };
 } // namespace bw1

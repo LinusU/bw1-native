@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -19,10 +20,22 @@ import time
 from PIL import Image, ImageChops, ImageStat
 
 from drydock import DRYDOCK, GAME_DIR, OVERLAY, ROOT, RUNS
+from x87_single import REPLAY_CALLS
 
 ORIGINAL = ROOT.parent / "bw1-decomp/orig/BW1W120/runblack-decrypted.exe"
 RECORDINGS = ROOT / "local/frame-recordings"
 CAMPAIGNS = ROOT / "local/frame-campaigns"
+
+# Where the original keeps what BW1_STATE_LOG has for the native build: a pointer to the game, its two
+# random seeds and turn, and the index of the C runtime's thread data, with the seed of rand().
+GAME = 0x00D0195C
+GAME_STATE = 0x00205A38
+RUNTIME_DATA_INDEX = 0x00C30034
+RUNTIME_DATA_SEED = 0x14
+THREAD_LOCAL_STORAGE = 0xE10
+STATES = ("random seed", "local random seed", "game turn", "rand() seed")
+# Starting and stopping the mixer's DirectSound buffer (see compat/src/qmixer.cpp).
+MIXER_CALLS = (0x1802897B, 0x18028BDD)
 
 
 def saved_overlay(recording):
@@ -126,7 +139,7 @@ def recording_folder(path):
 
 
 @contextlib.contextmanager
-def session(work, overlay, hz, exe, timeline=None):
+def session(work, overlay, hz, exe, timeline=None, **more):
     """Run on a disposable overlay. Never let a replay write to the source profile."""
     with tempfile.TemporaryDirectory(dir=work) as temp, (work / "drydock.log").open("w") as log:
         private = Path(temp) / "overlay"
@@ -150,7 +163,7 @@ def session(work, overlay, hz, exe, timeline=None):
             return reply["result"]
 
         try:
-            options = {"replay_input": str(timeline)} if timeline else {}
+            options = {"replay_input": str(timeline), **more} if timeline else more
             call("open", exe=str(exe.resolve()), root=str(GAME_DIR.resolve()), overlay=str(private),
                  no_persist=True, audio="discard", refresh_hz=hz, artifacts=str(work), **options)
             yield call
@@ -247,13 +260,31 @@ def capture_frames(count, interval):
     return list(range(interval, count + 1, interval)) or [count]
 
 
-def original(recording, folder, out, captures, limit, exe):
+def original_state(call):
+    """The random numbers and turn of the original, as in the native build's BW1_STATE_LOG."""
+    def words(address, count=1):
+        return struct.unpack(f"<{count}I", bytes.fromhex(call("memory.read", addr=address, len=4 * count)["hex"]))
+
+    game, = words(GAME)
+    state = words(game + GAME_STATE, 3) if game else (0, 0, 0)
+    index, = words(RUNTIME_DATA_INDEX)
+    thread = call("regs.get")["regs"]["fs_base"]
+    data, = words(thread + THREAD_LOCAL_STORAGE + 4 * index) if index < 64 else (0,)
+    return *state, words(data + RUNTIME_DATA_SEED)[0] if data else 0
+
+
+def original(recording, folder, out, captures, limit, exe, clock_reads=False):
     # Load only the original double-click setting. All actual events come from frame slots.
     seed = out / "settings.json"
     seed.write_text(json.dumps(dict(double_clicks=recording["double_clicks"], events=[])))
     inputs = {x["after"]: x["events"] for x in recording["inputs"]}
-    with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed) as call, \
-            (out / "present-ns.txt").open("x") as times:
+    options = {}
+    if clock_reads:
+        calls = ",".join(f"{address:x}" for address in (*REPLAY_CALLS.values(), *MIXER_CALLS))
+        options = dict(log_clock_reads=str(out / "clock-reads.bin"), log_calls=calls)
+    with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed, **options) as call, \
+            (out / "present-ns.txt").open("x") as times, \
+            (out / "state.txt").open("x") if clock_reads else contextlib.nullcontext() as states:
         frame = 0
         while frame < limit:
             if frame in inputs:
@@ -263,6 +294,8 @@ def original(recording, folder, out, captures, limit, exe):
                 break
             frame += 1
             print(ns, file=times)
+            if clock_reads:
+                print(frame, *original_state(call), file=states)
             if frame in captures:
                 call("screenshot", path=str(out / f"{frame:08d}.png"))
                 print(f"Original: frame {frame}, {ns/1e9:.2f}s", flush=True)
@@ -421,7 +454,7 @@ def native_script(recording, captures, limit, path, times=None):
                 print(slot["after"], args[0], *map(int, args[1:]), *([0] * (5 - len(args))), file=stream)
 
 
-def native(recording, folder, out, captures, limit, build, timeout, *, trace=False, times=None):
+def native(recording, folder, out, captures, limit, build, timeout, *, trace=False, times=None, clock_reads=None):
     script = out / "input.txt"
     native_script(recording, captures, limit, script, times)
     # Give tools/run.py its own log and crash paths even when two runs share a build.
@@ -436,6 +469,9 @@ def native(recording, folder, out, captures, limit, build, timeout, *, trace=Fal
         env.pop("BW1_INPUT_SCRIPT", None)
         if trace:
             env["BW1_SCRIPT_LOG"] = "1"
+        if clock_reads:
+            # Drydock's local time is UTC.
+            env.update(BW1_CLOCK_READS=str(clock_reads), BW1_STATE_LOG=str(out / "state.txt"), TZ="UTC")
         cmd = [sys.executable, ROOT / "tools/run.py", "--build", runner, "--game-dir", game,
                "--timeout", str(timeout), "--json"]
         result = subprocess.run(cmd, check=True, stdout=subprocess.PIPE, text=True, env=env)
@@ -503,13 +539,27 @@ def reuse_original(previous, out, captures, identity):
     stop = data["runs"]["original"]
     if data["reference_id"] != identity or stop["stop"] not in ("exit", "limit"):
         raise ValueError("Reference run failed or does not match the recording and capture schedule")
-    timing = previous / "original/present-ns.txt"
-    if timing.is_file():
-        shutil.copyfile(timing, out / timing.name)
+    for name in ("present-ns.txt", "clock-reads.bin", "state.txt"):
+        log = previous / "original" / name
+        if log.is_file():
+            shutil.copyfile(log, out / name)
     for frame in captures:
         if frame <= stop["frame"]:
             shutil.copyfile(previous / "original" / f"{frame:08d}.png", out / f"{frame:08d}.png")
     return stop
+
+
+def compare_states(out):
+    """The number of frames that both games logged, with the first in which each of STATES differs or None."""
+    logs = []
+    for side in ("original", "native"):
+        rows = [line.split() for line in (out / side / "state.txt").read_text().splitlines()]
+        if [row[0] for row in rows] != [str(frame) for frame in range(1, len(rows) + 1)]:
+            raise ValueError(f"The {side} replay skipped frames in its state log")
+        logs.append(rows)
+    first = {name: next((frame for frame, (a, b) in enumerate(zip(*logs), 1) if a[i] != b[i]), None)
+             for i, name in enumerate(STATES, 1)}
+    return dict(frames=min(map(len, logs)), first_difference=first)
 
 
 def live_reference(folder, out, times, frames):
@@ -535,7 +585,7 @@ def live_reference(folder, out, times, frames):
                 verified=first is None and matches == len(frames), images=status)
 
 
-def report(out, captures, limit, stops, identity, clock="fixed", live=None):
+def report(out, captures, limit, stops, identity, clock="fixed", live=None, states=None):
     (out / "diff").mkdir(exist_ok=True)
     rows = [compare_pair(out, frame) for frame in captures]
     compared = sum("rmse" in r for r in rows)
@@ -543,6 +593,12 @@ def report(out, captures, limit, stops, identity, clock="fixed", live=None):
     complete = all(side["stop"] == "limit" for side in stops.values())
     result = dict(reference_id=identity, clock=clock, limit=limit, runs=stops, requested=len(rows), compared=compared, close=close,
                   complete=complete, samples=rows)
+    if states:
+        result["states"] = states
+        agreement = " · ".join(f"{name}: {f'differs from frame {frame}' if frame else 'equal'}"
+                               for name, frame in states["first_difference"].items())
+        agreement = f"Original vs native in {states['frames']} of {limit} frames · {agreement}"
+        print(agreement, flush=True)
     if live:
         result["live"] = live
         timing = (f"First timestamp difference at frame {live['first_clock_difference']}"
@@ -563,6 +619,8 @@ img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
 <h1>BW1 frame comparison</h1>""")
         page.write(f"<p>{summary}. Close means RGB RMSE ≤ 0.1.</p>")
         page.write(f"<p>Native replay clock · {html.escape(clock)}</p>")
+        if states:
+            page.write(f"<p>{html.escape(agreement)}</p>")
         for side, stop in stops.items():
             label = f"{side.capitalize()} · {stop['stop']} at {stop['frame']} / {limit}"
             page.write(f"<p>{html.escape(label)} {html.escape(stop.get('detail', ''))}</p>")
@@ -584,7 +642,8 @@ img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
             page.write("</tr>")
         page.write("</table>")
     print(out / "index.html", flush=True)
-    return complete and close == len(rows) and (live is None or live["verified"])
+    same = not states or states["frames"] == limit and not any(states["first_difference"].values())
+    return complete and close == len(rows) and (live is None or live["verified"]) and same
 
 
 def new_folder(path, source):
@@ -648,6 +707,8 @@ def main():
     compare.add_argument("--reference", type=Path, help="Reuse original images from an earlier comparison")
     compare.add_argument("--reference-clock", action="store_true",
                          help="Drive the native clock from the original's virtual time at each presentation")
+    compare.add_argument("--clock-reads", action="store_true",
+                         help="Also repeat every clock read of the original, then compare random numbers and turns")
     commands.add_parser("repeat", parents=[playback], help="Check pixel and script equality on two native runs")
     args = parser.parse_args()
     if args.action == "record":
@@ -704,11 +765,14 @@ def main():
     stops = {}
     if args.reference:
         stops["original"] = reuse_original(args.reference, out / "original", captures, identity)
-    if args.reference_clock:
+    if args.reference_clock or args.clock_reads:
         if not args.reference:
-            stops["original"] = original(recording, folder, out / "original", captures, limit, ORIGINAL)
+            stops["original"] = original(recording, folder, out / "original", captures, limit, ORIGINAL,
+                                         args.clock_reads)
         times = reference_clock(out / "original/present-ns.txt", stops["original"], limit, recording["refresh_hz"])
-        stops["native"] = native(recording, folder, out / "native", captures, limit, build, args.timeout, times=times)
+        reads = (out / "original/clock-reads.bin").resolve(strict=True) if args.clock_reads else None
+        stops["native"] = native(recording, folder, out / "native", captures, limit, build, args.timeout, times=times,
+                                 clock_reads=reads)
     else:
         with ThreadPoolExecutor(2) as pool:
             jobs = {}
@@ -722,9 +786,11 @@ def main():
                 except Exception as exc:
                     print(f"{side}: {exc}", file=sys.stderr)
                     stops[side] = dict(frame=None, stop="error", detail=str(exc))
-    clock = "reference" if args.reference_clock else "recorded" if live else "fixed"
+    clock = ("every read of the original" if args.clock_reads else "reference" if args.reference_clock else
+             "recorded" if live else "fixed")
     verification = live_reference(folder, out, recorded_times, live_frames) if live else None
-    return 0 if report(out, captures, limit, stops, identity, clock, verification) else 1
+    states = compare_states(out) if args.clock_reads else None
+    return 0 if report(out, captures, limit, stops, identity, clock, verification, states) else 1
 
 
 if __name__ == "__main__":

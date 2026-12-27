@@ -165,6 +165,7 @@ file(GLOB_RECURSE BW1_COMPAT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/compa
 add_library(bw1_compat OBJECT ${BW1_COMPAT_SOURCES})
 target_link_libraries(bw1_compat PRIVATE bw1_decomp_flags)
 target_compile_definitions(bw1_compat PRIVATE NOMINMAX)
+target_sources(bw1_fork_native PRIVATE src/replay_state.cpp)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
 if(BW1_UNREAL_BRIDGE)
   target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/world.cpp)

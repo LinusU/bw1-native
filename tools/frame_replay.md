@@ -178,6 +178,26 @@ status. A game can exit normally a few frames early. Reaching the limit means
 playback was stopped there. Neither outcome proves that gameplay matched
 between checkpoints.
 
+### Following the original exactly
+
+The original reads the clock many times within a frame, and its threads move on meanwhile. Whether a sound
+has ended or which random number a creature gets can depend on that, so the presentation times alone don't
+keep native on the original's path for long. Add `--clock-reads` to also repeat those reads.
+
+```sh
+.venv/bin/python tools/frame_replay.py compare latest --clock-reads
+```
+
+This plays the original first. Drydock logs its clock reads to `original/clock-reads.bin`, along with the
+points where its other threads matter (it needs a version whose `drydock run --help` has
+`--log-clock-reads`). The native run then gets that log. Both games also write `state.txt`, with one line
+per presentation for the game's two random seeds, its turn and the seed of the C runtime's `rand()`. One
+random number too many, or one decision that turns out differently, changes these in every later frame. The
+report names the first frame in which each of them differs, and the command fails if any does.
+
+The pictures still differ slightly when these are all equal. The original draws with 16-bit colors and the
+native renderer with 32-bit ones.
+
 ## Checking native repeatability
 
 Run two sequential native processes with separate profiles and logging. This

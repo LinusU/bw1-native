@@ -183,6 +183,9 @@ BW1_RANDOM_NUMBERS(LHLog)
 BW1_RANDOM_NUMBERS(LHMultiplayer)
 #undef BW1_RANDOM_NUMBERS
 
+// For BW1_STATE_LOG (frame_replay.h).
+extern "C" uint32_t bw1_rand_state(void) { return randState_runblack; }
+
 // Equal elements end up in the order that MSVC's quicksort leaves them in, which the game depends on:
 // a town's strongest desire is the first of its sorted ones, also when they are all the same.
 extern "C" void bw1_qsort(void* base, size_t count, size_t width, int (*compare)(const void*, const void*))

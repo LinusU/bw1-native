@@ -1,6 +1,7 @@
 """Frame recording tests using a simulated Drydock connection and small RGB images."""
 import json
 from pathlib import Path
+import struct
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -265,6 +266,42 @@ class FrameReplayTest(unittest.TestCase):
         stops["native"] = stops["original"]
         self.assertTrue(replay.report(self.out, [1], 2, stops, "id"))
         self.assertFalse(replay.report(self.out, [1, 2], 2, stops, "id"))
+
+    def test_states_find_the_first_difference(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            for side, seed in (("original", 7), ("native", 8)):
+                (out / side).mkdir()
+                (out / side / "state.txt").write_text(f"1 0 0 0 1\n2 5 {seed} 1 1\n3 {seed} {seed} 2 1\n")
+            first = {"random seed": 3, "local random seed": 2, "game turn": None, "rand() seed": None}
+            self.assertEqual(replay.compare_states(out), dict(frames=3, first_difference=first))
+            (out / "native/state.txt").write_text("1 0 0 0 1\n2 5 7 1 1\n")
+            self.assertEqual(replay.compare_states(out), dict(frames=2, first_difference=dict.fromkeys(first)))
+            (out / "native/state.txt").write_text("1 0 0 0 1\n3 7 7 2 1\n")
+            with self.assertRaisesRegex(ValueError, "native replay skipped frames"):
+                replay.compare_states(out)
+
+    def test_report_requires_equal_states_in_every_frame(self):
+        for side in ("original", "native"):
+            (self.out / side).mkdir()
+            Image.new("RGB", (2, 2)).save(self.out / side / "00000001.png")
+        stops = {side: dict(frame=2, stop="limit") for side in ("original", "native")}
+        for frames, first, passes in ((2, None, True), (1, None, False), (2, 2, False)):
+            states = dict(frames=frames, first_difference={"game turn": first})
+            self.assertEqual(replay.report(self.out, [1], 2, stops, "id", states=states), passes)
+
+    def test_original_state_follows_the_threads_runtime_data(self):
+        memory = {replay.GAME: struct.pack("<I", 0x5000000), 0x5000000 + replay.GAME_STATE: struct.pack("<3I", 1, 2, 3),
+                  replay.RUNTIME_DATA_INDEX: struct.pack("<I", 4),
+                  0x7000 + replay.THREAD_LOCAL_STORAGE + 16: struct.pack("<I", 0x9000), 0x9014: struct.pack("<I", 6)}
+
+        def call(method, **params):
+            if method == "regs.get":
+                return dict(regs=dict(fs_base=0x7000))
+            self.assertEqual(len(memory[params["addr"]]), params["len"])
+            return dict(hex=memory[params["addr"]].hex())
+
+        self.assertEqual(replay.original_state(call), (1, 2, 3, 6))
 
     def test_reference_identity(self):
         (self.run / "frames.json").write_text("{}")
