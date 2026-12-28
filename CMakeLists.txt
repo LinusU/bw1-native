@@ -116,6 +116,20 @@ function(bw1_hook unit header)
 endfunction()
 
 if(BW1_UNREAL_BRIDGE)
+  set(add "->Add(For)?Drawing[(]")
+  set(extra "bw1::bridge::Extra(\\1), \\0")
+  bw1_hook(Black/Creature3D extra.h
+    "eyeball->SetColorSpecular[(][^)]*[)]" "\\0, bw1::bridge::Extra(eyeball, this, 1 + eye)"
+    "eyelid->specular = DynamicShadow->specular" "\\0, bw1::bridge::Extra(eyelid, this, 3 + eye)")
+  bw1_hook(Black/CitadelHeart extra.h
+    "(BeamObject)${add}" "${extra}" "(leash->collar)${add}" "${extra}" "(entrance->lanterns.[01].)${add}" "${extra}")
+  bw1_hook(Black/DrawingObject extra.h "(ScaffoldPreview)${add}" "${extra}")
+  bw1_hook(Black/JCMisc extra.h "(Boat|Cow|GrainPile|Sailor)${add}" "${extra}")
+  bw1_hook(Black/LandFeature extra.h "(dinosaur|object|s_worm|s_worm_hole)${add}" "${extra}")
+  bw1_hook(Black/PSysMagicSystem extra.h "(GameObject)${add}" "${extra}")
+  bw1_hook(Black/Scaffold extra.h "(HandObject)${add}" "${extra}")
+  bw1_hook(Black/ScriptHighlight extra.h "(Beam)${add}" "${extra}")
+  bw1_hook(Black/ShowNeeds extra.h "(object)${add}" "${extra}")
   if(BW1_BRIDGE_CHECK)
     # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
     # the Z sorter.

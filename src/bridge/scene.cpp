@@ -5,18 +5,23 @@
 // last sent for it.
 #include "scene.h"
 #include "bridge.h"
+#include "extra.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <unordered_map>
 
 #include "Black/Animal.h"
 #include "Black/AnimalDove.h"
+#include "Black/AnimatedStatic.h"
+#include "Black/AnimatedStaticInfo.h"
 #include "Black/Arena.h"
 #include "Black/CarriedObject.h"
+#include "Black/CitadelHeart.h"
 #include "Black/CitadelPart.h"
 #include "Black/ControlHand.h"
 #include "Black/Creature.h"
@@ -26,6 +31,7 @@
 #include "Black/Dolphin.h"
 #include "Black/Field.h"
 #include "Black/FieldTypeInfo.h"
+#include "Black/FireFly.h"
 #include "Black/FishFarm.h"
 #include "Black/Fragment.h"
 #include "Black/Game.h"
@@ -37,6 +43,7 @@
 #include "Black/JCGameBlock.h"
 #include "Black/Landscape.h"
 #include "Black/MagicFireBall.h"
+#include "Black/MagicTeleport.h"
 #include "Black/MapShield.h"
 #include "Black/MultiMapFixed.h"
 #include "Black/Object.h"
@@ -46,10 +53,13 @@
 #include "Black/PileFood.h"
 #include "Black/PileWood.h"
 #include "Black/PotInfo.h"
+#include "Black/PBall.h"
+#include "Black/Script.h"
 #include "Black/ScriptHighlight.h"
 #include "Black/SpellIcon.h"
 #include "Black/SpellSeed.h"
 #include "Black/TotemStatue.h"
+#include "Black/Artifact.h"
 #include "Black/TownCentre.h"
 #include "Black/TownDesireFlags.h"
 #include "Black/TownDesireInfo.h"
@@ -63,6 +73,7 @@
 #include "Black/alexmfc.h"
 #include "Lionhead/LH3DLib/development/CheveauxDeFeu.h"
 #include "Lionhead/LH3DLib/development/ExtraBone.h"
+#include "Lionhead/LH3DLib/development/FallingRoot.h"
 #include "Lionhead/LH3DLib/development/LH3DAnim.h"
 #include "Lionhead/LH3DLib/development/LH3DAnimatedObject.h"
 #include "Lionhead/LH3DLib/development/LH3DComplexObject.h"
@@ -82,7 +93,9 @@ namespace
 // Ids from here on are of things that are no objects of the game.
 constexpr uint32_t kPart = 0x80000000u;
 constexpr uint32_t kIntroHandId = kPart;
-// The parts of an object: 1 to 6 are a villager's eyes in a cutscene.
+constexpr uint32_t kExtraId = 0xa0000000u;
+// The parts of an object: 1 to 6 are a villager's eyes in a cutscene, 1 and 2 a creature's eyes, 3
+// and 4 its eyelids, 1 to 3 the stones or lights of a gate.
 constexpr uint32_t kAttached = 7;
 // People and animals that the game does not draw are only posed when their shadows can matter.
 constexpr float kPoseRange = 200;
@@ -274,6 +287,12 @@ enum class Kind : uint8_t
 	Creature,
 	Windmill,
 	Town,
+	Highlight,
+	Statue,
+	Gate,
+	Temple,
+	Ball,
+	Seed,
 };
 
 Kind Classify(Object& object)
@@ -281,9 +300,24 @@ Kind Classify(Object& object)
 	// Their Draw() is empty, or draws no mesh of the game's.
 	if (dynamic_cast<FishFarm*>(&object) || dynamic_cast<Dolphin*>(&object) || dynamic_cast<MapShield*>(&object) ||
 	    dynamic_cast<MagicFireBall*>(&object) || dynamic_cast<ArenaSpellIcon*>(&object) ||
-	    dynamic_cast<Creed*>(&object) || dynamic_cast<Fragment*>(&object) || dynamic_cast<ScriptHighlight*>(&object) ||
-	    (dynamic_cast<SpellSeed*>(&object) && !dynamic_cast<OneOffSpellSeed*>(&object)))
+	    dynamic_cast<Creed*>(&object) || dynamic_cast<Fragment*>(&object) || dynamic_cast<FireFly*>(&object) ||
+	    dynamic_cast<MagicTeleport*>(&object) || dynamic_cast<TownArtifact*>(&object) ||
+	    dynamic_cast<GArena*>(&object))
 		return Kind::Hidden;
+	if (dynamic_cast<OneOffSpellSeed*>(&object))
+		return Kind::Seed;
+	if (dynamic_cast<SpellSeed*>(&object))
+		return Kind::Hidden;
+	if (dynamic_cast<ScriptHighlight*>(&object))
+		return Kind::Highlight;
+	if (dynamic_cast<TotemStatue*>(&object))
+		return Kind::Statue;
+	if (dynamic_cast<AnimatedStatic*>(&object))
+		return Kind::Gate;
+	if (dynamic_cast<CitadelHeart*>(&object))
+		return Kind::Temple;
+	if (dynamic_cast<PBall*>(&object))
+		return Kind::Ball;
 	if (dynamic_cast<Creature*>(&object))
 		return Kind::Creature;
 	if (dynamic_cast<Villager*>(&object))
@@ -308,8 +342,7 @@ Kind Classify(Object& object)
 		return Kind::Town;
 	if (dynamic_cast<WorshipTotem*>(&object))
 		return Kind::Totem;
-	if (dynamic_cast<WorshipSite*>(&object) || dynamic_cast<SpellIcon*>(&object) ||
-	    dynamic_cast<TotemStatue*>(&object))
+	if (dynamic_cast<WorshipSite*>(&object) || dynamic_cast<SpellIcon*>(&object))
 		return Kind::Shrine;
 	if (dynamic_cast<MultiMapFixed*>(&object))
 		return Kind::Building;
@@ -350,6 +383,20 @@ LHMatrix Placed(Living& living, bool moving, bool shear)
 	}
 	return m;
 }
+
+// Something that Extra() was told of.
+struct ExtraThing
+{
+	uint32_t              id, owner, flags, colour;
+	const LH3DObject*     object;
+	LH3DMesh*             mesh;
+	LHMatrix              matrix;
+	std::vector<LHMatrix> bones; // As they were then: the game uses one sailor for the whole crew.
+};
+
+std::vector<ExtraThing> extras;
+// Those without an owner keep their id by the object and how often it was drawn in the frame.
+std::map<std::pair<const LH3DObject*, int>, uint32_t> extraIds;
 
 class Store
 {
@@ -538,6 +585,7 @@ public:
 		case Kind::Building:
 		case Kind::Windmill:
 		case Kind::Town:
+		case Kind::Gate:
 		case Kind::Shrine:
 		case Kind::Totem: {
 			auto& building = static_cast<MultiMapFixed&>(object);
@@ -567,6 +615,31 @@ public:
 				scale = (flag.HeightZoomer.CurrentValue - start) / (full - start);
 			break;
 		}
+		case Kind::Highlight: {
+			auto& highlight = static_cast<ScriptHighlight&>(object);
+			if (highlight.Hidden || !(GGame::g_game->script->DrawHighlight || highlight.IsDidYouKnow()))
+				cut = 0;
+			break;
+		}
+		case Kind::Statue:
+			if (!static_cast<TotemStatue&>(object).IsBuilt() || object.GetLife() <= 0)
+				cut = 0;
+			break;
+		case Kind::Temple: {
+			auto& temple = static_cast<CitadelHeart&>(object);
+			// DestructionFlashEndTime
+			if (temple.DestructionStarted && temple.DestructionTime > 21.8f)
+				cut = 0;
+			break;
+		}
+		case Kind::Ball:
+			if (static_cast<PBall&>(object).State == PBALL_STATE_HIDDEN)
+				cut = 0;
+			break;
+		case Kind::Seed:
+			if (!static_cast<OneOffSpellSeed&>(object).Graphic.Get())
+				cut = 0;
+			break;
 		case Kind::Pot:
 			if (static_cast<Pot&>(object).ResourceAmount == 0)
 				cut = 0;
@@ -635,6 +708,13 @@ public:
 				Part(PartId(id, kAttached), id, Windmill::Sails, m);
 			}
 		}
+		else if (kind == Kind::Statue)
+		{
+			if (auto* base = static_cast<TotemStatue&>(object).Game3dObject)
+				Part(PartId(id, kAttached), id, base, base->matrix);
+		}
+		else if (kind == Kind::Gate)
+			GateStones(id, static_cast<AnimatedStatic&>(object), *g, *mesh);
 		else if (kind == Kind::Town && object.GetLife() > 0)
 		{
 			for (auto* icon : static_cast<TownCentre&>(object).icons)
@@ -647,6 +727,22 @@ public:
 			if (held && !held->IsCreature())
 				Add(*held, How::Loose);
 		}
+	}
+
+	// What Extra() was told of since the last frame.
+	void Add(const ExtraThing& t)
+	{
+		uint32_t slot;
+		if (!t.mesh || !Visit(t.id, slot))
+			return;
+		wire::Entity e = Blank(t.id);
+		e.owner = t.owner;
+		e.flags = t.flags;
+		e.colour = t.colour;
+		memcpy(e.matrix, t.matrix.m, sizeof(e.matrix));
+		Show(slot, *t.mesh, e);
+		if (!t.bones.empty())
+			Bones(t.id, meshes.Get(*p, *t.mesh), 0, t.bones.data(), t.bones.size());
 	}
 
 private:
@@ -818,6 +914,34 @@ private:
 		Part(PartId(e.id, kAttached), e.id, carried, hand);
 	}
 
+	// The totem stones on a closed gate, which come down as it opens, or the lights beside one. The
+	// game only places them when it draws the gate.
+	void GateStones(uint32_t id, AnimatedStatic& gate, LH3DObject& g, LH3DMesh& mesh)
+	{
+		auto kind = static_cast<const GAnimatedStaticInfo*>(gate.info) - GAnimatedStaticInfo::Infos;
+		bool plinth = kind == ANIMATED_STATIC_INFO_GATE_STONE_PLINTH;
+		if (plinth ? gate.State != AnimatedStatic::STATE_CLOSED && !gate.IsTransition()
+		           : kind != ANIMATED_STATIC_INFO_NORS_GATE)
+			return;
+		for (int i = 0; i < ANIMATED_STATIC_GATE_STONE_COUNT; i++)
+		{
+			auto* stone = gate.GateStones[i];
+			auto* own = stone ? stone->GetMesh() : nullptr;
+			if (!own)
+				continue;
+			LHMatrix at = stone->matrix;
+			if (plinth)
+			{
+				float height = own->BoundingBox.size.y * 2, down = 0;
+				if (auto* anim = g.GetCurrentAnim(); anim && gate.State != AnimatedStatic::STATE_CLOSED)
+					down = 7.15f * height * g.GetCurrentCycleTime() / (anim->Duration - 3.f); // GATE_STONE_RISE_SCALE
+				at = g.matrix;
+				at.GetPos().y += mesh.BoundingBox.size.y * 2 + height * i - down - ANIMATED_STATIC_GATE_STONE_SINK;
+			}
+			Part(PartId(id, 1 + i), id, stone, at);
+		}
+	}
+
 	// How far the game would have moved the animation in this frame.
 	static long Elapsed(Living& living, const LH3DAnim& anim, bool moves)
 	{
@@ -875,6 +999,10 @@ void Loose(GGame& game)
 	}
 	if (PhysicsObject::PredictionActive && PhysicsObject::PredictionObject)
 		store.Add(*PhysicsObject::PredictionObject, How::Loose);
+	for (auto* root = FallingRoot::g_first; root; root = root->Next)
+		Extra(root->Object);
+	for (auto& thing : extras)
+		store.Add(thing);
 }
 
 void Block(const GameBlock& block)
@@ -903,6 +1031,48 @@ void Land(GGame& game)
 }
 } // namespace
 
+void Extra(LH3DObject* object, const LH3DCreature* owner, int part)
+{
+	auto* mesh = object ? object->GetMesh() : nullptr;
+	if (!mesh || !Active() || (owner && !owner->creature))
+		return;
+	ExtraThing t{};
+	t.object = object;
+	t.mesh = mesh;
+	t.matrix = object->matrix;
+	t.colour = object->color;
+	if (owner)
+	{
+		t.owner = Id(*owner->creature);
+		t.id = PartId(t.owner, part);
+		if (part >= 3)
+			t.flags = wire::kEntityColour; // The skin's.
+		// The game shades the second lid with the light on the first.
+		if (part == 4)
+			for (auto& other : extras)
+				if (other.id == PartId(t.owner, 3))
+					t.colour = other.colour;
+	}
+	else
+	{
+		int times = std::count_if(extras.begin(), extras.end(), [&](auto& other) { return other.object == object; });
+		t.id = extraIds.try_emplace({object, times}, kExtraId + extraIds.size()).first->second;
+		if (object->IsDrawWithGlobalAlpha())
+			t.flags = wire::kEntityColour;
+		if (t.flags && !(t.colour >> 24))
+			return;
+		if (object->IsAnimated())
+		{
+			t.flags |= wire::kEntityPosed;
+			auto&           animated = static_cast<LH3DAnimatedObject&>(*object);
+			static Skeleton skeleton;
+			if (skeleton.Pose(animated, *mesh, object->matrix, animated.CurrentCycleTime))
+				t.bones.assign(skeleton.bones, skeleton.bones + skeleton.count);
+		}
+	}
+	extras.push_back(std::move(t));
+}
+
 CHand* VisibleHand(GGame& game)
 {
 	if (game.PlayerIndex >= std::size(game.players) || game.MyNetworkPlayerID >= MAX_PLAYER_INTERFACES)
@@ -923,18 +1093,21 @@ void Scene(Packet& p, GGame& game)
 	if (land != GLandscape::Filename || game.data.NumCreatedObjects < created || game.data.GetGameTurn() < turn)
 	{
 		store.Clear();
+		extraIds.clear();
 		p.header.flags |= wire::kPresentReset;
 	}
 	land = GLandscape::Filename;
 	created = game.data.NumCreatedObjects;
 	turn = game.data.GetGameTurn();
 	// The land stands still while the game shows something else, such as the temple.
-	if (game.ViewMode != GAME_VIEW_MODE_WORLD)
-		return;
-	store.Begin(p);
-	Specials(p, game);
-	Loose(game);
-	Land(game);
-	store.End();
+	if (game.ViewMode == GAME_VIEW_MODE_WORLD)
+	{
+		store.Begin(p);
+		Specials(p, game);
+		Loose(game);
+		Land(game);
+		store.End();
+	}
+	extras.clear();
 }
 } // namespace bw1::bridge
