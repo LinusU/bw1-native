@@ -1,73 +1,176 @@
-# Native game backend for unreal-bw1
+# The game's side of unreal-bw1
 
-Build a separate macOS executable for Unreal from the bw1-native root.
+With `BW1_UNREAL_BRIDGE` the game can run without a window as the child of a renderer in
+another process. The two take turns: the renderer sends a step with the time that has passed
+and the input, the game computes one frame and sends what is on it. The layout of both
+messages, and what each field means, is in [native_wire.h](native_wire.h). unreal-bw1 has the
+same file as `game/native_wire.h`. The two must stay identical.
 
 ```sh
 cmake -S . -B build-unreal -G Ninja -DCMAKE_BUILD_TYPE=Release \
-  -DBW1_DECOMP_DIR="$PWD/work/frame-native" -DBW1_UNREAL_BRIDGE=ON
+  -DBW1_DECOMP_DIR=/path/to/decomp -DBW1_UNREAL_BRIDGE=ON
 cmake --build build-unreal --target bw1
 ```
 
-This was tested with the BW1W120 native decomp checkout at `3099a0766`.
-Use a version that includes its villager heap membership fix for repeatable
-playback. The bridge uses the game’s actual C++ types, so it needs no
-addresses from the Windows executable. The option defaults to off.
-When enabled, CMake instruments a copy of Camera.cpp in the build
-directory at the last player-camera update
-before projection and picking. Scripted and locked cameras retain control.
+Tested with the decomp at `4c4a891fe`. The bridge uses the game's own types, so a decomp that
+renames them needs changes here. The option is off by default.
 
-## Running
+| File | |
+| --- | --- |
+| `bridge.cpp` | The connection, the clock, the input, closing. |
+| `scene.cpp` | The objects of the land, poses, creatures. |
+| `world.cpp` | The camera, the light, symbols, rings, hair and ropes. |
+| `overlay.cpp` | What is written on the screen. |
+| `extra.h` | What the build's copies of game sources call, see `bw1_hook` in CMakeLists.txt. |
+| `check.cpp` | Compares what is sent with what is drawn, only with `BW1_BRIDGE_CHECK`. |
 
-In the sibling unreal-bw1 checkout, follow **Running on bw1-native** in its
-README. Build the Rust bridge in release mode and the Unreal project, then
-start with `-game -BW1Config=/absolute/path/to/your/native.json`. Set
-`native` to the absolute path of `build-unreal/blackandwhite`. The template
-is `game/config.native.example.json` in that checkout.
+## Starting it
 
-Use a separate writable game copy for `native_dir`. The game can autosave
-on exit. Use another disposable copy for tests, including the benchmark.
-The `root` path points to the original installation for reading assets.
-For a new player, leave `Profiles` empty and omit `bw1-registry.txt`. A
-profile with existing saves needs its own matching registry.
-Use the game's view for menus, press **Tab** to switch views and **Cmd+P**
-to capture both views at one presentation. Add `-BW1NativeCamera` to
-control the player camera from Unreal.
+The game inherits a connected Unix stream. It saves when it closes, so tests need a copy of the
+game's folder that can be thrown away.
 
-## Verifying the bridge
+| Variable | |
+| --- | --- |
+| `BW1_BRIDGE_FD` | The number of the stream. |
+| `BW1_HEADLESS=1` | Required with it. |
+| `BW1_BRIDGE_SCREEN=<width>x<height>` | The size of the game's screen, from 640x480, instead of the one in the player's settings. |
+| `BW1_BRIDGE_DATE=<seconds>` | The Unix time at which the game starts. Dates follow the steps then, instead of being real. |
+| `BW1_BRIDGE_GRACE=<seconds>` | How long a frame may take before the clock goes on, instead of 0.05. |
+| `BW1_BRIDGE_DRAW=1` | Draw every frame, whether its picture is asked for or not. |
 
-From the bw1-native root, with the other checkout next to it, compare the
-two copies of the [wire layout](native_wire.h) and test the reader.
+The same steps give the same game again with `BW1_BRIDGE_DATE` and a `BW1_BRIDGE_GRACE` that is
+longer than the loading takes, up to the first script that waits for a sound to end. Sounds play
+in real time.
+
+## The clock
+
+`GetTickCount` and `timeGetTime` move by `Step.dt` with each step and stand still within a frame.
+A frame that takes longer than 50 ms, as when a land loads, goes on in real time from there, so
+that nothing that waits can hang. The clock has moved by more than `dt` then. Other threads have
+a clock that keeps running, at most 100 ms ahead while the game waits for a step.
+
+Dates, `QueryPerformanceCounter`, `Sleep`, timers, the mixing of sound, and films stay in real
+time. The game counts in whole milliseconds, as it always has.
+
+When the original stops a sound it sleeps for 20 ms while the sound gets quieter. Here the mixer
+computes those 20 ms at once, and the frame goes on.
+
+## Input
+
+`kEventMove` places the cursor. `kEventRelative` is the movement that DirectInput reports, which
+turns and drags the camera, and leaves the cursor where it is. A mouse that moves needs both. All
+events of a step reach the game before it computes the step's frame, and the thread that polls
+the mouse in the original does not run.
+
+Moving the cursor or the mouse shows in the frame of the same step. The wheel and the buttons
+show in the next one, because the original reads them after it has drawn.
+
+`cursor_sets` counts how often the game itself has placed the cursor. When it changes, the host
+has to move its own to `cursor_x` and `cursor_y`.
+
+## The scene
+
+Everything on the land is sent, also what is out of view, because the renderer shows its shadows
+and reflections. Each object remembers what was sent for it last. Collecting nearly 2000 of them
+takes about 0.07 ms.
+
+- What the game hides, such as an object that is unavailable, is removed. It comes back with the
+  same id.
+- `kPresentReset` comes with another land or a loaded game. All entities are gone then, and their
+  ids can mean something else.
+- An entity with `kEntityPosed` is shown only in the frames that have bones for it. Those are the
+  ones in which the game draws it, and for people and animals also those in which they are out of
+  view within 200 m of the camera.
+- Eyes and lids are parts: `owner` is the body. Both are taken after the game has drawn the frame.
+- A held object is an ordinary entity that follows the hand. The hand has bones but no entity.
+- Things in none of the game's lists, such as eyes, scrolls and signposts, are reported where the
+  game draws them, by calls that the build puts into copies of its sources.
+- Creatures and the hand are mixed from several files. Their alias is `CreatureMesh_` and the
+  name of the base file. Compare it without regard to case.
+
+Records that came later into the protocol are only sent to a host that asks for them, with a flag
+in `Step.flags`. Hair and ropes come only for what the game draws.
+
+### What is drawn but not sent
+
+`check.cpp` finds these, and they are meant to be missing:
+
+- The sky, the sun and its glow, for which there are fields, and the mist, which has records.
+- The collar that turns above the leash's symbol. It belongs to the `Gesture`.
+- The logo, which comes with `kPresentPictureOnly`.
+- The beam of a scroll while its pulse is at 0. The original draws it with an alpha of 0 then.
+- The hand, for a single frame when its state changes after it was drawn.
+
+The shadow of a leash's rope on the land is left to the renderer. From reading the code, these
+are missing too: the effects of miracles and their particles, fragments of broken things, the net
+of the fishermen, and the graphics of bookmarks.
+
+## What is written on the screen
+
+`overlay.cpp` gets it where the game draws it, so it is there exactly when the original shows it.
+All places and sizes are in pixels of the game's screen. Shadows are left out: a text in pure
+black counts as one.
+
+- A `Line` is one row of a subtitle. A sentence that is too long takes several. The original
+  starts all of its rows at the same left edge, which a `Line` cannot tell.
+- A `Prompt` at the hand (`flags & 2`) has the top of its icon in `y`, and `x` is the place of the
+  drawn hand before the prompt moves to one side. Others have their middle in `y`. With
+  `flags & 0x10000` it is a key with its name in `text`, its right edge in `x` and its middle in
+  `y`. What the key does is a `Label`.
+- A `Plate` has one colour. Shading is sent as up to 32 plates next to each other.
+- Plates and labels are for: the state of a creature, those in a fight, the pause, names and
+  details of villagers, the balloons of signposts, how far a creature has learned something, the
+  worth of a sacrifice, the texts of scripts.
+
+The original hides names, details and rising numbers behind the land. These are missing:
+
+- The rounded corners and the tail of a balloon, and the pictures of gestures in it.
+- The glow under the word that is sung, and the one around a creature's bulb.
+- The letters that turn around the hand.
+- What only games in a network show: messages, the time limit, who is waiting.
+- Output for debugging, and the editor's.
+
+The timer of scripts is not among them, because version 1.20 never draws it.
+
+## The game's own picture
+
+Without `kStepPicture` nobody sees it. What draws into it waits, and is dropped by the next frame
+unless something reads the picture first, as a saved game does. Textures are still uploaded, and
+what the game draws into textures is still drawn. The depth is not read back either, so only the
+land hides the sun, and its glow can take a moment to settle in the first pictures after a pause.
+
+`kPresentPictureOnly` means that the frame has something that only the picture shows: loading
+screens, logos and the front end, films, dialogs, the temple, the vision in a falling spell, and
+the land behind a colour. The host should ask for pictures as long as it is set. The game draws
+everything meanwhile.
+
+## The size of the screen
+
+`fov` is the angle across the picture. It does not depend on the size, so a wide screen shows less
+above and below, not more at the sides. The angle down is
+`2 * atan(tan(fov / 2) * height / width)`. The cursor is in pixels of this size.
+
+- Dialogs are 800x600 pixels in the middle of any screen that is larger.
+- The bars of a cutscene leave a picture of 16:9, so each is
+  `(height - width * 9 / 16) / 2 * bars` high. On 16:9 there are none. Take 0 when it is negative.
+
+## Closing
+
+`kStepQuit` saves and closes as the original does. During a cutscene, where the original would
+wait for its end, it closes without the automatic save, because the original never saves there.
+The game also closes when the other end of the stream does. Before a profile exists it exits at
+once. A game that hangs is ended after 20 seconds.
+
+## Checking it
+
+[tools/bridge_host.py](../../tools/bridge_host.py) plays a recording of input in lockstep, applies
+the scene as a renderer would, and reports the times and everything that contradicts the protocol.
 
 ```sh
-cmp src/bridge/native_wire.h ../unreal-bw1/game/native_wire.h
-(cd ../unreal-bw1 && cargo test --release -p bw1-bridge)
+python3 tools/bridge_host.py --binary build-unreal/blackandwhite --game-dir /path/to/copy \
+  --input recording.json --frames 1500 --picture 1400 --out /tmp/pictures
 ```
 
-From unreal-bw1, run the same input sequence twice with separate disposable
-game directories initialized from the same save. Use input that reaches
-gameplay in the warmup. Check the reported entity, pose and hand counts.
-
-```sh
-target/release/bw1 bench local/bench-world.json 8 --warmup 600 --inputs "$recording/frames.json"
-target/release/bw1 bench local/bench-rgba.json 8 --warmup 600 --inputs "$recording/frames.json" --rgba
-```
-
-These measure the game and bridge without Unreal rendering. For full frame
-times, launch Unreal with `-csvCaptureFrames=1200` and inspect the
-`FrameTime` column of the CSV named in the Unreal log. Separate loading
-and menu frames from gameplay.
-
-## Frame flow
-
-The Rust host gives the child a connected Unix stream via `BW1_BRIDGE_FD`.
-One request carries input edges in order, optional camera data and a flag
-for pixel capture. The game returns one snapshot at presentation and waits
-for the next request. The connection is private to the two processes.
-Mesh keys are local to the session. A loose mesh is identified by its
-geometry signature on first use. Animation poses travel as world matrices.
-
-Modern view skips the original colour readback. When requested, the GPU
-copy overlaps snapshot collection. The host paces interactive play at
-`refresh_hz`. The game still uses its live clock. For deterministic regression
-tests use the [frame replay runner](../../tools/frame_replay.md) in a
-separate process. The two input sources are mutually exclusive.
+A build with `-DBW1_BRIDGE_CHECK=ON` also compares every mesh that the game draws with the
+entities that the host has. It writes what is drawn but not sent, and what is in view but not
+drawn, to the file in `BW1_BRIDGE_CHECK_REPORT`. Such a build is slow.
