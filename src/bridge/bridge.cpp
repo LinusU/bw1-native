@@ -6,6 +6,7 @@
 #include <assert.h>
 #undef static_assert
 #include "bridge.h"
+#include "extra.h"
 #include "check.h"
 #include "frame_replay.h"
 #include "gpu.h"
@@ -309,6 +310,20 @@ int64_t WallTime()
 	timeval now{};
 	gettimeofday(&now, nullptr);
 	return int64_t(now.tv_sec) * 1000000 + now.tv_usec;
+}
+
+void Screen(unsigned long& width, unsigned long& height)
+{
+	auto* text = Launched() ? getenv("BW1_BRIDGE_SCREEN") : nullptr;
+	if (!text)
+		return;
+	char rest;
+	if (sscanf(text, "%lux%lu%c", &width, &height, &rest) != 2 || width < 640 || height < 480 || width > 8192 ||
+	    height > 8192)
+	{
+		fprintf(stderr, "bw1: BW1_BRIDGE_SCREEN has to be <width>x<height>, from 640x480\n");
+		std::abort();
+	}
 }
 
 void PumpInput(void (*send)(const wire::Event&, void*), void* window)

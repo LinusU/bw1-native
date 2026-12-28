@@ -12,4 +12,6 @@ namespace bw1::bridge
 void Extra(LH3DObject* object, const LH3DCreature* owner = nullptr, int part = 0);
 // Reports a symbol for what the camera does, which the game has just drawn at the hand.
 void Symbol(const LH3DSprite& sprite);
+// Changes the size of the game's screen to that of BW1_BRIDGE_SCREEN=<width>x<height>, if it is set.
+void Screen(unsigned long& width, unsigned long& height);
 } // namespace bw1::bridge
