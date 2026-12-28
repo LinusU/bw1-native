@@ -1,4 +1,5 @@
-// The camera where our frames need more than the original's gave.
+// The camera where our frames need more than the original's gave: the demonstrations with the hand,
+// and how closely the land follows it.
 
 // The game's x86 layout checks are disabled in compat/include/assert.h.
 #include <assert.h>
@@ -8,9 +9,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <vector>
 
 #include "Black/Camera.h"
+#include "Black/CameraModeNew3.h"
 #include "Black/Game.h"
 #include "Black/Interface.h"
 #include "Black/InterfaceMessageBuffer.h"
@@ -144,5 +147,31 @@ void DrawnCamera(float* eye, float* focus)
 	drawnValid = false;
 	eye[0] = e.x, eye[1] = e.y, eye[2] = e.z;
 	focus[0] = f.x, focus[1] = f.y, focus[2] = f.z;
+}
+
+float FlyTime(float time, bool pulled, bool pushed, const LHPoint& now, const LHPoint& destination, float distance,
+              float dt, float& since, float accelerate)
+{
+	static float current = 0;
+	static bool  before = false;
+	static const bool original = getenv("BW1_BRIDGE_EASING") != nullptr;
+	if (!pulled || original)
+	{
+		before = false;
+		return time;
+	}
+	bool arrived = now.GetDistanceSq(destination) < distance * distance * 0.0004f;
+	// Still on its way from something else, such as a flight to where the player clicked, it must not
+	// jump to the end of that.
+	if (!before)
+		current = arrived ? 0 : time;
+	before = true;
+	// The original also makes it slow for 1.5 s after a flight or a cutscene.
+	if (arrived)
+		since = (std::max)(since, accelerate + 0.001f);
+	// Where the land, or the edge of where it may go, holds it back, the destination can jump.
+	current = (std::max)(current - dt, pushed ? 0.1f : 0.f);
+	// The game's easing swings when it has only a few frames for it.
+	return current < dt * 3 ? 0 : (std::min)(current, time);
 }
 } // namespace bw1::bridge

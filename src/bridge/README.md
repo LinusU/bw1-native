@@ -20,7 +20,7 @@ renames them needs changes here. The option is off by default.
 | `bridge.cpp` | The connection, the clock, the input, closing. |
 | `scene.cpp` | The objects of the land, poses, creatures. |
 | `world.cpp` | The camera, the light, symbols, rings, hair and ropes. |
-| `camera.cpp` | The camera of a frame, demonstrations with the hand. |
+| `camera.cpp` | The camera of a frame, demonstrations with the hand, following the mouse. |
 | `overlay.cpp` | What is written on the screen. |
 | `extra.h` | What the build's copies of game sources call, see `bw1_hook` in CMakeLists.txt. |
 | `check.cpp` | Compares what is sent with what is drawn, only with `BW1_BRIDGE_CHECK`. |
@@ -37,6 +37,7 @@ game's folder that can be thrown away.
 | `BW1_BRIDGE_SCREEN=<width>x<height>` | The size of the game's screen, from 640x480, instead of the one in the player's settings. |
 | `BW1_BRIDGE_DATE=<seconds>` | The Unix time at which the game starts. Dates follow the steps then, instead of being real. |
 | `BW1_BRIDGE_GRACE=<seconds>` | How long a frame may take before the clock goes on, instead of 0.05. |
+| `BW1_BRIDGE_EASING=1` | Ease the camera to the mouse as the original does, instead of keeping the land under it. |
 | `BW1_BRIDGE_DRAW=1` | Draw every frame, whether its picture is asked for or not. |
 
 The same steps give the same game again with `BW1_BRIDGE_DATE` and a `BW1_BRIDGE_GRACE` that is
