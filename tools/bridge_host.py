@@ -116,7 +116,9 @@ class Frame:
         at += mists * 40
         self.lines = [payload[at + i * 520:at + i * 520 + 512].decode("utf-16le").split("\0")[0]
                       for i in range(lines)]
-        at += lines * 520 + prompts * 296 + rings * 20 + glows * 12
+        at += lines * 520 + prompts * 296
+        self.rings = list(struct.iter_unpack("<4fI", payload[at:at + rings * 20]))
+        at += rings * 20 + glows * 12
         self.counts = dict(prompts=prompts, rings=rings, glows=glows, lines=lines, mists=mists)
         size = self.width * self.height * 4 if self.flags & PICTURE else 0
         self.picture = payload[at:at + size]
