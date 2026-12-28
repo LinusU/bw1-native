@@ -161,7 +161,7 @@ struct Connection
 			std::fflush(nullptr);
 			std::_Exit(0);
 		}
-		// During a cutscene the game puts off closing until it is over.
+		// Should the game hang while it closes.
 		std::thread([] {
 			std::this_thread::sleep_for(std::chrono::seconds(20));
 			std::fflush(nullptr);
@@ -328,10 +328,15 @@ void CursorSet()
 void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int height)
 {
 	auto& s = State();
-	if (!s.step.magic)
+	if (!s.step.magic && s.fd >= 0)
 		s.Next();
 	if (s.fd < 0)
+	{
+		auto* window = user32::MainWindow();
+		if (Leave() && window)
+			user32::Post(user32::ToHandle(window), WM_KEYDOWN, VK_ESCAPE, 1 | 1 << 16);
 		return;
+	}
 	s.clock.Wait();
 	auto& p = s.packet;
 	p.aliases.clear();

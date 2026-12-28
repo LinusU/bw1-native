@@ -36,7 +36,11 @@ int64_t WallTime();
 void PumpInput(void (*send)(const wire::Event&, void*), void* window);
 // The game has placed the cursor itself.
 void CursorSet();
-// Sends the frame that the game has just finished, and waits for the step to its next one.
+// Sends the frame that the game has just finished, and waits for the step to its next one. When the
+// other end is gone it sees to it that the game closes.
 void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int height);
 void Snapshot(Packet& packet);
+// Ends a cutscene that keeps the game from closing. Returns whether the game waits for something
+// else, which a key ends.
+bool Leave();
 } // namespace bw1::bridge

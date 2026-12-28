@@ -667,7 +667,7 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 	Flush(false);
 	S.stats.presents++;
 #ifdef BW1_UNREAL_BRIDGE
-	if (bridge::Active())
+	if (bridge::Launched())
 		bridge::Present(tex, tex_w, tex_h, src_x, src_y, src_w, src_h);
 #endif
 	auto* replay = FrameReplay::Get();

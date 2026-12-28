@@ -215,6 +215,25 @@ bool PictureOnly(GGame& game)
 }
 } // namespace
 
+bool Leave()
+{
+	static uint32_t looped = 0;
+	auto*           game = GGame::g_game;
+	if (!LHSys.GetTerminate() || !game || game->GameMode != GAME_MODE_RUNNING)
+		return false;
+	// The logo turns outside of the game's loop, which is where the game closes.
+	bool aside = game->data.FrameCount == looped;
+	looped = game->data.FrameCount;
+	if (aside)
+		return true;
+	// The game saves as it closes, which it never does during a cutscene, so it waits for the end of
+	// it. This is how it leaves the land without saving. GGame::Loop makes it GAME_MODE_QUITTING
+	// afterwards, because it is to terminate, and everything else closes as always.
+	if (game->help_system && game->help_system->IsInScriptWideScreen())
+		game->GameMode = GAME_MODE_LOAD_GAME;
+	return false;
+}
+
 void Snapshot(Packet& p)
 {
 	auto& h = p.header;
