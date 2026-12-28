@@ -40,9 +40,11 @@ SHAPE = struct.Struct("<I3fI")
 SKIN = struct.Struct("<3I")
 LINE = struct.Struct("<512sI2f")
 PROMPT = struct.Struct("<256s2f8I")
+PLATE = struct.Struct("<4f2I")
+LABEL = struct.Struct("<128s3f3I")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
-STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS = 1, 2, 4, 8, 16, 32
-PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES, STRANDS = 1, 2, 4, 8, 16, 32, 64, 128
+STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS, STEP_OVERLAY = 1, 2, 4, 8, 16, 32, 64
+PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES, STRANDS, OVERLAY = 1, 2, 4, 8, 16, 32, 64, 128, 256
 MORPH, COLOUR, POSED = 1, 2, 4
 HAND, ADVISOR = 0xB0000000, 0xC0000000
 RIGID = 0.002  # How far an eye may move in the head, in metres.
@@ -50,7 +52,7 @@ GRACE = 0.05  # A frame that takes longer than this in real time moves the clock
 
 assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20
 assert GESTURE.size == 72 and TRICON.size == 28 and SHAPE.size == 20
-assert LINE.size == 524 and PROMPT.size == 296
+assert LINE.size == 524 and PROMPT.size == 296 and PLATE.size == 24 and LABEL.size == 152
 
 
 class Closed(Exception):
@@ -171,6 +173,16 @@ class Frame:
                 at += STRAND.size
                 self.strands.append((*strand, list(POINT.iter_unpack(payload[at:at + points * POINT.size]))))
                 at += points * POINT.size
+        self.plates, self.labels = [], []
+        if self.flags & OVERLAY:
+            count, = struct.unpack_from("<I", payload, at)
+            at += 4
+            self.plates = list(PLATE.iter_unpack(payload[at:at + count * PLATE.size]))
+            at += count * PLATE.size
+            count, = struct.unpack_from("<I", payload, at)
+            at += 4
+            self.labels = written(LABEL, payload, at, count)
+            at += count * LABEL.size
         assert len(payload) == at, "payload size"
 
 
@@ -205,7 +217,7 @@ class Game:
 
     def step(self, dt, flags=0, events=()):
         start = time.perf_counter()
-        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES | STEP_STRANDS
+        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES | STEP_STRANDS | STEP_OVERLAY
         packed = STEP.pack(STEP_MAGIC, flags, len(events), 0, dt) + b"".join(EVENT.pack(*e) for e in events)
         self.socket.sendall(packed)
         if flags & STEP_QUIT:
@@ -245,6 +257,10 @@ class Game:
             for _ in range(struct.unpack("<I", count)[0]):
                 head = self.read(STRAND.size)
                 payload += head + self.read(STRAND.unpack(head)[5] * POINT.size)
+        if struct.unpack_from("<I", header, 4)[0] & OVERLAY:
+            for record in PLATE, LABEL:
+                count = self.read(4)
+                payload += count + self.read(struct.unpack("<I", count)[0] * record.size)
         return Frame(header, bytes(payload), time.perf_counter() - start)
 
 

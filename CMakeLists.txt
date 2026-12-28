@@ -125,7 +125,8 @@ if(BW1_UNREAL_BRIDGE)
     "eyelid->specular = DynamicShadow->specular" "\\0, bw1::bridge::Extra(eyelid, this, 3 + eye)")
   bw1_hook(Black/CitadelHeart extra.h
     "(BeamObject)${add}" "${extra}" "(leash->collar)${add}" "${extra}" "(entrance->lanterns.[01].)${add}" "${extra}")
-  bw1_hook(Black/DrawingObject extra.h "(ScaffoldPreview)${add}" "${extra}")
+  bw1_hook(Black/DrawingObject extra.h
+    "(ScaffoldPreview)${add}" "${extra}" "SetupThing::Draw(TextA|Box|BevBox)[(]" "bw1::bridge::Draw\\1(")
   bw1_hook(Black/JCMisc extra.h "(Boat|Cow|GrainPile|Sailor)${add}" "${extra}")
   bw1_hook(Black/LandFeature extra.h "(dinosaur|object|s_worm|s_worm_hole)${add}" "${extra}")
   bw1_hook(Black/PSysMagicSystem extra.h "(GameObject)${add}" "${extra}")
@@ -142,17 +143,32 @@ if(BW1_UNREAL_BRIDGE)
     "colour.Set[(]LH3D_COLOR_OPAQUE, red, green, blue[)]"
     "\\0, bw1::bridge::Hair(*this, colour.GetColor(), thickness)")
   # What is written on the screen.
+  bw1_hook(Black/CreditText extra.h
+    "void CreditTextItem::Draw[(][)]\n{" "\\0\nbw1::bridge::Rows rows;"
+    "SetupThing::DrawBox[(]" "bw1::bridge::DrawBox(")
+  bw1_hook(Black/GatheringText extra.h
+    "void Bubble::Draw[(][)]\n{" "\\0\nbw1::bridge::Rows rows;"
+    "GatheringText::DrawBubble[(](left, top, right, bottom), z, cornerSize"
+    "bw1::bridge::Balloon(\\1, colour & LH3D_COLOR_RGB_MASK, colour), \\0")
   bw1_hook(Black/HelpText extra.h
     "Font->DrawTextRaw[(]word, "
     "bw1::bridge::Word(word, region.X1() + x, width, region.Y1() + y + y_offset, TextSize, colour, region),
-			\\0")
+			\\0"
+    "float pitch = acos" "bw1::bridge::Paused(texts[CurrentState], distance, fade, y); \\0")
   bw1_hook(Black/camerahelp extra.h
     "bool32_t isRight = false"
     "bw1::bridge::PromptPlace at{x, (align & KEYALIGN_AT_HAND) == KEYALIGN_AT_HAND ? y : y + size / 2}; \\0"
     "\n\tif [(]alpha[)]\n"
-    "\n\tat.left = isRight, at.icon = iconX, at.width = iconWidth;
+    "\n\tat.left = isRight, at.icon = iconX, at.width = iconWidth, at.text = textX, at.text_size = textSize;
 	bw1::bridge::Prompt(at, anim_type, key, mouse_type, label, text, align, size, textColour->GetColor(),
 	                    iconColour->GetColor());\\0")
+  bw1_hook(Black/villagernames extra.h
+    "void VillagerName::Draw[(][)]\n{" "\\0\nbw1::bridge::Name(*this);")
+  bw1_hook(Lionhead/LH3DLib/development/LH3DText extra.h
+    "DrawTextRaw[(]text, count, x_min[^,]*, y - size, z, size, &color_top"
+    "bw1::bridge::Row(text, count, centred ? x_min + box_width * .5f : x_min, y - size, size, color_top,
+					                  color_bottom, centred),
+					\\0")
   if(BW1_BRIDGE_CHECK)
     # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
     # the Z sorter.

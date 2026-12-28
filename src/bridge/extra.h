@@ -8,6 +8,7 @@ struct LH3DColor;
 struct LH3DHair;
 struct LH3DSprite;
 struct LHRegion;
+struct VillagerName;
 
 namespace bw1::bridge
 {
@@ -35,8 +36,27 @@ struct PromptPlace
 {
 	int   x, y;
 	bool  left;
-	float icon, width;
+	float icon, width, text, text_size;
 };
 void Prompt(const PromptPlace& place, int mode, int button, int mouse, const wchar_t* key, const wchar_t* text,
             int align, int size, unsigned long colour, unsigned long tint);
+// In place of the functions of SetupThing, which they call.
+void DrawTextA(int x, int y, int width, int justify, wchar_t* text, int size, LH3DColor* colour, int length);
+void DrawBox(int left, int top, int right, int bottom, unsigned long left_top, unsigned long right_top,
+             unsigned long right_bottom, unsigned long left_bottom, unsigned long use_alpha, unsigned long adjust);
+void DrawBevBox(int left, int top, int right, int bottom, int style, int thickness, int outline, unsigned long colour);
+// That the game is paused, slow or fast. The letters have their middle at the height given.
+void Paused(const wchar_t* text, float distance, float fade, int middle);
+// The name of a villager, or what he does.
+void Name(const VillagerName& name);
+// What a signpost or a creature says: the balloon, and while there is a Rows, all that
+// GatheringText::DrawTextA() writes.
+void Balloon(float left, float top, float right, float bottom, unsigned long upper, unsigned long lower);
+struct Rows
+{
+	Rows();
+	~Rows();
+};
+void Row(const wchar_t* text, int count, float x, float y, float size, const LH3DColor& top, const LH3DColor& bottom,
+         bool centred);
 } // namespace bw1::bridge

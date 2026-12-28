@@ -26,6 +26,8 @@ struct Packet
 	uint32_t                  shape_count;
 	std::vector<uint8_t>      strands;
 	uint32_t                  strand_count;
+	std::vector<wire::Plate>  plates;
+	std::vector<wire::Label>  labels;
 	uint32_t                  asked; // The StepFlags of the step that this frame answers.
 };
 
