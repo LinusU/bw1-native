@@ -54,9 +54,10 @@ public:
 		// nearest millisecond before applying the guest tick period.
 		return times.empty() ? ns / 1000000 : 600000 + (ns + 500000) / 10000000 * 10;
 	}
-	// Drydock stamps messages in whole milliseconds, not in timer periods. Input
-	// arrives with the presentation, before the game reads the clock again.
-	uint32_t MessageMs() const { return times.empty() ? TickMs() : 600000 + times[Frame()] / 1000000; }
+	// Drydock stamps messages in whole milliseconds, not in timer periods.
+	uint32_t MessageMs() const { return times.empty() ? TickMs() : 600000 + Nanoseconds() / 1000000; }
+	// Input arrives with the presentation, before the game reads the clock again.
+	uint32_t InputMs() const { return times.empty() ? TickMs() : 600000 + times[Frame()] / 1000000; }
 	// GetTickCount. The first thread gets the clock reads of BW1_CLOCK_READS, if set.
 	uint64_t ReadTickMs(const void* caller);
 	// Something the original did that its log of clock reads shows: a clock read of one of its DLLs, by its

@@ -55,7 +55,7 @@ MSG Make(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 	msg.message = message;
 	msg.wParam = wParam;
 	msg.lParam = lParam;
-	// Mouse callbacks compare message times against the game clock.
+	// Mouse callbacks compare message times against the game clock and with each other.
 	auto* replay = FrameReplay::Get();
 	msg.time = replay ? replay->MessageMs() : (DWORD)GetTickCount();
 	POINT cursor;
@@ -76,20 +76,27 @@ bool Matches(HWND filter, HWND hwnd)
 	Window* window = Find(hwnd);
 	return window && window->owner == std::this_thread::get_id();
 }
-} // namespace
 
-void Post(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+void Enqueue(const MSG& msg)
 {
 	Queue& q = Q();
-	MSG msg = Make(hwnd, message, wParam, lParam);
 	std::lock_guard<std::mutex> guard(q.lock);
 	// Like Windows, collapse a run of mouse moves into the latest one.
-	if (message == WM_MOUSEMOVE && !q.messages.empty() && q.messages.back().message == WM_MOUSEMOVE &&
-	    q.messages.back().hwnd == hwnd)
+	if (msg.message == WM_MOUSEMOVE && !q.messages.empty() && q.messages.back().message == WM_MOUSEMOVE &&
+	    q.messages.back().hwnd == msg.hwnd)
 		q.messages.back() = msg;
 	else
 		q.messages.push_back(msg);
 	q.wake.notify_all();
+}
+} // namespace
+
+void Post(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
+{
+	MSG msg = Make(hwnd, message, wParam, lParam);
+	if (auto* replay = FrameReplay::Get())
+		msg.time = replay->InputMs();
+	Enqueue(msg);
 }
 
 void PurgeMessages(HWND hwnd)
@@ -241,7 +248,7 @@ BOOL WINAPI PostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 		BW1_UNIMPLEMENTED("PostMessageA(HWND_BROADCAST)");
 	if (hWnd && !Find(hWnd))
 		return FALSE;
-	Post(hWnd, Msg, wParam, lParam);
+	Enqueue(Make(hWnd, Msg, wParam, lParam));
 	return TRUE;
 }
 
