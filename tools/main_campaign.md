@@ -57,4 +57,11 @@ original starts with whatever was in that memory. In these recordings that was a
 so large that most of the ape's tuft and the tiger's whiskers are never drawn. The native game gets zeroed memory,
 where every strand falls into place. Pictures that show hair up close are therefore reported as different.
 
+Fields of grain sway at an angle that each field takes from its own address in memory, which differs between all
+three builds. `20261226-225745` at frame 5,400 is over the limit in the x86 build for that reason alone.
+
+`20261226-223734` shows a key hint at frame 4,800. The recorded Drydock names the key "Right Ctrl", while Windows and
+the native build say "Ctrl". A Drydock that names it correctly runs the original through different code, which moves
+some presentation times by nanoseconds, so replay these recordings without that fix.
+
 See the [frame replay guide](frame_replay.md) for setup, denser captures and repeatability checks.
