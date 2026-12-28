@@ -7,7 +7,9 @@ class Leash;
 class LHOSFile;
 struct LH3DColor;
 struct LH3DHair;
+struct LH3DMaterial;
 struct LH3DSprite;
+struct LHMatrix;
 struct LHPoint;
 struct LHRegion;
 struct VillagerName;
@@ -42,6 +44,17 @@ void Drawn();
 // is pushed: held back by the land, or the edge of where it may go.
 float FlyTime(float time, bool pulled, bool pushed, const LHPoint& now, const LHPoint& destination, float distance,
               float dt, float& since, float accelerate);
+
+// The game's effects, in effects.cpp. A sprite that it is drawing, facing the camera or lying flat,
+// and one that lies along a matrix.
+void Sprite(const LH3DSprite& sprite);
+void SpriteOn(const LH3DSprite& sprite, const LHMatrix& matrix, bool upright);
+// That the sprite drawn last has been sent otherwise.
+void Forget(const LH3DSprite& sprite);
+// Triangles that it is drawing in the world. There are `stride` colours for each point, of which
+// the first is used.
+void Triangles(long points, const LHPoint* positions, const LH3DColor* colours, int stride, const float* uvs,
+               long triangles, const long* indices, const LH3DMaterial* material, float v_scroll = 0);
 
 // What is written on the screen, in overlay.cpp. Places are in pixels of it.
 

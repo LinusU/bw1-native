@@ -177,6 +177,7 @@ void Symbol(const LH3DSprite& sprite)
 	out.angle = sprite.angle;
 	out.colour = LH3DColor(sprite.colour).GetColor();
 	symbols.push_back(out);
+	Forget(sprite);
 }
 
 void Hair(const LH3DHair& hair, unsigned long colour, float half_width)
@@ -233,6 +234,7 @@ void Snapshot(Packet& p)
 	strands.clear();
 	p.strand_count = std::exchange(strand_count, 0);
 	Overlay(p);
+	Effects(p);
 	if (!game || !LH3DMesh::g_pack || !GLandscape::Filename[0])
 	{
 		h.flags |= wire::kPresentPictureOnly;

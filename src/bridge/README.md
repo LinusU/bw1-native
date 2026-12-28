@@ -22,6 +22,7 @@ renames them needs changes here. The option is off by default.
 | `world.cpp` | The camera, the light, symbols, rings, hair and ropes. |
 | `camera.cpp` | The camera of a frame, demonstrations with the hand, following the mouse. |
 | `overlay.cpp` | What is written on the screen. |
+| `effects.cpp` | The sprites and ribbons of the game's effects. |
 | `extra.h` | What the build's copies of game sources call, see `bw1_hook` in CMakeLists.txt. |
 | `check.cpp` | Compares what is sent with what is drawn, only with `BW1_BRIDGE_CHECK`. |
 
@@ -91,7 +92,11 @@ takes about 0.07 ms.
   name of the base file. Compare it without regard to case.
 
 Records that came later into the protocol are only sent to a host that asks for them, with a flag
-in `Step.flags`. Hair and ropes come only for what the game draws.
+in `Step.flags`. Hair, ropes and effects come only for what the game draws.
+
+An effect is a list of `Quad`: every `LH3DSprite` that the game draws, and the triangles of its
+ribbons, with the corners in the world, the file of the texture and whether it is added to the
+picture. The sprites of the symbols at the hand are left out, as they come as `Tricon`.
 
 ### What is drawn but not sent
 
@@ -104,7 +109,7 @@ in `Step.flags`. Hair and ropes come only for what the game draws.
 - The hand, for a single frame when its state changes after it was drawn.
 
 The shadow of a leash's rope on the land is left to the renderer. From reading the code, these
-are missing too: the effects of miracles and their particles, fragments of broken things, the net
+are missing too: the particles of miracles that are meshes, fragments of broken things, the net
 of the fishermen, and the graphics of bookmarks.
 
 ## What is written on the screen

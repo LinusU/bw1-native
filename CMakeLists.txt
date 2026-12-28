@@ -153,6 +153,24 @@ if(BW1_UNREAL_BRIDGE)
   bw1_hook(Lionhead/LH3DLib/development/LH3DHair extra.h
     "colour.Set[(]LH3D_COLOR_OPAQUE, red, green, blue[)]"
     "\\0, bw1::bridge::Hair(*this, colour.GetColor(), thickness)")
+  # The game's effects.
+  bw1_hook(Lionhead/LH3DLib/development/LH3DSprite extra.h
+    "void LH3DSprite::Draw[(][)]\n{" "\\0\nbw1::bridge::Sprite(*this);"
+    "local[.]RotateY[(]angle[)];[ \t\n]*}" "\\0\nbw1::bridge::SpriteOn(*this, local, false);")
+  bw1_hook(Lionhead/LH3DLib/development/LightSheet extra.h
+    "LH3DTech::g_local_to_clipping[.]Set[(]matrix[)];"
+    "bw1::bridge::SpriteOn(*reinterpret_cast<LH3DSprite*>(this), matrix, (Flags & LH3D_ORIENT_SPRITE_FLAG_VERTICAL) != 0); \\0"
+    "LH3DTech::Draw3DWorldTriangle[(]NumVertices, Points, Colours, UVs"
+    "bw1::bridge::Triangles(NumVertices, Points, Colours, 1, UVs, NumIndices / 3, Indices, LH3DAtmos::mat1); \\0")
+  bw1_hook(Black/PSysDraw extra.h
+    "GetMaterial[(][)][)];[ \t\n]*LH3DRender::g_b_need_anim_uv = false;"
+    "\\0\nbw1::bridge::Triangles(points.GetSize(), points.GetMemBuffer(), colours.GetMemBuffer(), 2, (float*)uvs.GetMemBuffer(), triangleCount, indices, ((ParticleChainCreator*)Creator)->GetMaterial(), ScrollOffset);")
+  bw1_hook(Black/helpdude extra.h
+    "LH3DTech::Draw3DWorldTriangle[(]HELPDUDE_TRAIL_VERTICES"
+    "bw1::bridge::Triangles(HELPDUDE_TRAIL_VERTICES, s_TrailPositions, s_TrailColours, 1, s_TrailUVs, HELPDUDE_TRAIL_TRIANGLES, s_TrailIndices, material); \\0")
+  bw1_hook(Black/SpotVisualAlex extra.h
+    "LH3DTech::Draw3DWorldTriangle[(]count [*] 2"
+    "bw1::bridge::Triangles(count * 2, LH3DAtmos::v_pnt[LH3D_ATMOS_BUFFER_SHARED], LH3DAtmos::v_col[LH3D_ATMOS_BUFFER_SHARED], 1, LH3DAtmos::v_uv[LH3D_ATMOS_BUFFER_SHARED], (count - 1) * 2, LH3DAtmos::v_idx[LH3D_ATMOS_BUFFER_SHARED], material); \\0")
   # What is written on the screen.
   bw1_hook(Black/CreditText extra.h
     "void CreditTextItem::Draw[(][)]\n{" "\\0\nbw1::bridge::Rows rows;"
@@ -270,8 +288,8 @@ target_compile_definitions(bw1_compat PRIVATE NOMINMAX)
 target_sources(bw1_fork_native PRIVATE src/replay_state.cpp)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
 if(BW1_UNREAL_BRIDGE)
-  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/camera.cpp src/bridge/overlay.cpp
-    src/bridge/scene.cpp src/bridge/world.cpp)
+  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/camera.cpp src/bridge/effects.cpp
+    src/bridge/overlay.cpp src/bridge/scene.cpp src/bridge/world.cpp)
   target_include_directories(bw1_compat PRIVATE compat/src src/bridge)
   target_compile_definitions(bw1_compat PRIVATE BW1_UNREAL_BRIDGE=1)
   if(BW1_BRIDGE_CHECK)
@@ -279,8 +297,8 @@ if(BW1_UNREAL_BRIDGE)
     target_compile_definitions(bw1_compat PRIVATE BW1_BRIDGE_CHECK=1)
   endif()
   # They include the game's headers, which need the min and max macros.
-  set_source_files_properties(src/bridge/camera.cpp src/bridge/check.cpp src/bridge/overlay.cpp src/bridge/scene.cpp
-    src/bridge/world.cpp PROPERTIES COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
+  set_source_files_properties(src/bridge/camera.cpp src/bridge/check.cpp src/bridge/effects.cpp src/bridge/overlay.cpp
+    src/bridge/scene.cpp src/bridge/world.cpp PROPERTIES COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
 endif()
 # Do not let Clang turn the UTF-16 length loop into a call to the host
 # wcslen, which reads UTF-32 on macOS and underallocates game text.

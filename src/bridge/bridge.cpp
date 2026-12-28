@@ -384,6 +384,8 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	p.strand_count = 0;
 	p.plates.clear();
 	p.labels.clear();
+	p.textures.clear();
+	p.quads.clear();
 	p.balloons.clear();
 	p.asked = s.step.flags;
 	s.pixels.clear();
@@ -426,18 +428,22 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	};
 	uint32_t gestures = p.gestures.size(), tricons = p.tricons.size();
 	uint32_t plates = p.plates.size(), labels = p.labels.size(), balloons = p.balloons.size();
+	uint32_t textures = p.textures.size(), quads = p.quads.size();
 	auto     gestureCount = last(wire::kStepGestures, wire::kPresentGestures, p.gestures, gestures);
 	auto     triconCount = last(wire::kStepTricons, wire::kPresentTricons, p.tricons, tricons);
 	auto     shapeCount = last(wire::kStepShapes, wire::kPresentShapes, p.shapes, p.shape_count);
 	auto     strandCount = last(wire::kStepStrands, wire::kPresentStrands, p.strands, p.strand_count);
 	auto     plateCount = last(wire::kStepOverlay, wire::kPresentOverlay, p.plates, plates);
 	auto     labelCount = last(wire::kStepOverlay, wire::kPresentOverlay, p.labels, labels);
+	auto     textureCount = last(wire::kStepEffects, wire::kPresentEffects, p.textures, textures);
+	auto     quadCount = last(wire::kStepEffects, wire::kPresentEffects, p.quads, quads);
 	auto     balloonCount = last(wire::kStepBalloons, wire::kPresentBalloons, p.balloons, balloons);
 	iovec parts[] = {{&head, sizeof(head)}, Part(p.aliases), Part(p.entities), Part(p.removed), Part(p.bones),
 	                 Part(p.mists),         Part(p.lines),   Part(p.prompts),  Part(p.rings),   Part(p.glows),
 	                 Part(s.pixels),        gestureCount,    Part(p.gestures), triconCount,     Part(p.tricons),
 	                 shapeCount,            Part(p.shapes),  strandCount,      Part(p.strands),
 	                 plateCount,            Part(p.plates),  labelCount,       Part(p.labels),
+	                 textureCount,          Part(p.textures), quadCount,       Part(p.quads),
 	                 balloonCount,          Part(p.balloons)};
 	if (!s.Send(parts, std::size(parts)))
 		return s.Stop();

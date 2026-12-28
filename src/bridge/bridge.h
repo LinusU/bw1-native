@@ -28,6 +28,8 @@ struct Packet
 	uint32_t                  strand_count;
 	std::vector<wire::Plate>  plates;
 	std::vector<wire::Label>  labels;
+	std::vector<wire::FxTexture> textures;
+	std::vector<wire::Quad>      quads;
 	std::vector<wire::Balloon> balloons;
 	uint32_t                  asked; // The StepFlags of the step that this frame answers.
 };
@@ -51,6 +53,8 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 // Whether the frame that the game is at will be seen.
 bool Watched();
 void Snapshot(Packet& packet);
+// Takes what the game has drawn of its effects since the last frame.
+void Effects(Packet& packet);
 // Takes what the game has written on the screen since the last frame.
 void Overlay(Packet& packet);
 // The camera that the last frame was drawn from.

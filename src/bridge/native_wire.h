@@ -32,6 +32,7 @@ enum StepFlags : uint32_t
 	kStepShapes = 16,  // Append the Shape records.
 	kStepStrands = 32, // Append the Strand records.
 	kStepOverlay = 64, // Append the Plate and Label records.
+	kStepEffects = 128, // Append the FxTexture and Quad records.
 	kStepBalloons = 512, // Append the Balloon records.
 };
 
@@ -219,6 +220,28 @@ struct Label
 	uint32_t style;      // 1: its letters turn, one after the other (HelpText::DrawPauseText).
 };
 
+// What the game's effects are made of: the sprites of its particles and lights, and the triangles of
+// its ribbons. In the order in which the game draws them, which is from the far to the near.
+struct FxTexture
+{
+	char name[64]; // Of a .raw file of the game, as it names it, NUL terminated.
+};
+enum QuadFlags : uint32_t
+{
+	kQuadAdded = 1, // Its colour is added to the picture, as much as its alpha says. Else it covers.
+	kQuadOnTop = 2, // Also over what is nearer.
+};
+// Two triangles, of the corners 0 1 2 and 1 3 2. A triangle alone has its last corner twice.
+struct Quad
+{
+	float    corner[4][3]; // In the world.
+	float    uv[4][2];
+	uint32_t colour[4]; // ARGB, which the texture is multiplied by.
+	uint32_t specular;  // RGB, which is added to that.
+	uint32_t texture;   // Index of this frame's FxTexture, or ~0 for none.
+	uint32_t flags;     // QuadFlags.
+};
+
 // A rounded box behind some of the labels, which can have the tail of a speech bubble. The plates
 // are over it. With a tail it has square upper corners.
 struct Balloon
@@ -246,6 +269,7 @@ enum PresentFlags : uint32_t
 	kPresentShapes = 64,   // Shape records follow, because of kStepShapes.
 	kPresentStrands = 128, // Strand records follow, because of kStepStrands.
 	kPresentOverlay = 256, // Plate and Label records follow, because of kStepOverlay.
+	kPresentEffects = 512, // FxTexture and Quad records follow, because of kStepEffects.
 	kPresentBalloons = 2048, // Balloon records follow, because of kStepBalloons.
 };
 
@@ -280,6 +304,7 @@ struct Present
 // with kPresentTricons a uint32_t count and as many Tricon, with kPresentShapes a
 // uint32_t count and as many Shape, with kPresentStrands a uint32_t count and as many Strand,
 // with kPresentOverlay a uint32_t count and as many Plate, and the same of Label, and with
+// kPresentEffects a uint32_t count and as many FxTexture, and the same of Quad, and with
 // kPresentBalloons a uint32_t count and as many Balloon.
 
 #pragma pack(pop)
@@ -291,5 +316,6 @@ static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
 static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152 && sizeof(Balloon) == 44);
+static_assert(sizeof(FxTexture) == 64 && sizeof(Quad) == 108);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire
