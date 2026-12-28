@@ -169,6 +169,8 @@ if(BW1_UNREAL_BRIDGE)
     "bw1::bridge::Text(Text, screenX, screenY, EUREKA_TEXT_SIZE, Colour); \\0"
     "bulb->DrawWithClipping[(]" "bw1::bridge::Extra(bulb), \\0")
   bw1_hook(Lionhead/LH3DLib/development/LH3DText extra.h
+    "LH3DColor shadow[(]0, 0, 0, alpha[)];"
+    "bw1::bridge::Text(text, x - width, y, VALUE_SPINNER_TEXT_SIZE, color); \\0"
     "DrawTextRaw[(]text, count, x_min[^,]*, y - size, z, size, &color_top"
     "bw1::bridge::Row(text, count, centred ? x_min + box_width * .5f : x_min, y - size, size, color_top,
 					                  color_bottom, centred),

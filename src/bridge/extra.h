@@ -49,7 +49,7 @@ void DrawBevBox(int left, int top, int right, int bottom, int style, int thickne
 void Paused(const wchar_t* text, float distance, float fade, int middle);
 // The name of a villager, or what he does.
 void Name(const VillagerName& name);
-// How far a creature has learned something, above its bulb.
+// What rises from the land: how far a creature has learned something, what a sacrifice was worth.
 void Text(const wchar_t* text, float x, float y, float size, const LH3DColor& colour);
 // What a signpost or a creature says: the balloon, and while there is a Rows, all that
 // GatheringText::DrawTextA() writes.
