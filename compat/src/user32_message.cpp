@@ -1,6 +1,9 @@
 // The Win32 message queue: posted messages, timers, the synthesised WM_PAINT, and the Peek/Get/Dispatch loop.
 // SDL events are fed in by Pump() (user32_input.cpp).
 #include "frame_replay.h"
+#ifdef BW1_UNREAL_BRIDGE
+#include "bridge.h"
+#endif
 #include "user32_internal.h"
 
 #include <chrono>
@@ -247,6 +250,12 @@ BOOL WINAPI PostMessageA(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 		BW1_UNIMPLEMENTED("PostMessageA(HWND_BROADCAST)");
 	if (hWnd && !Find(hWnd))
 		return FALSE;
+#ifdef BW1_UNREAL_BRIDGE
+	// The game's mouse thread looks where the cursor is every 40 ms, for movements that Windows sent no
+	// message for. With the bridge there are none, and its message could undo a later movement.
+	if (Msg == WM_APP + 9 && bw1::bridge::Launched() && !IsUIThread())
+		return TRUE;
+#endif
 	Enqueue(Make(hWnd, Msg, wParam, lParam));
 	return TRUE;
 }
