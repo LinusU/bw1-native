@@ -895,6 +895,70 @@ static void ReplayInput(FrameReplay& replay, Window* window)
 	}
 }
 
+#ifdef BW1_UNREAL_BRIDGE
+static void ReleaseBridgeInput(Window* window)
+{
+	InputState& in = Input();
+	constexpr std::pair<int, Uint8> buttons[] = {
+		{VK_LBUTTON, SDL_BUTTON_LEFT}, {VK_RBUTTON, SDL_BUTTON_RIGHT}, {VK_MBUTTON, SDL_BUTTON_MIDDLE}};
+	for (auto [vk, button] : buttons)
+		if (in.vkDown[vk])
+			SendButton(window, button, false, 1);
+	// The generic Shift, Ctrl and Alt follow from their left and right halves.
+	for (int vk = VK_BACK; vk < 256; ++vk)
+		if (const KeyInfo* info = in.vkDown[vk] ? KeyFromVK(vk) : nullptr; info && info->vk == vk)
+		{
+			SDL_KeyboardEvent key{};
+			key.scancode = info->scancode;
+			HandleKey(window, key);
+		}
+	ReleaseAllInput();
+}
+
+// Windows tells where the cursor is, which stops at the edges of the screen, separately from how far
+// the mouse moved, which only DirectInput reports.
+static void BridgeInput(Window* window, const wire::Event& e)
+{
+	InputState& in = Input();
+	// Double clicks are recognised by the time of the messages.
+	const auto apply = [&](const char* kind)
+	{
+		constexpr unsigned kMillisecondsPerSecond = 1000;
+		ApplyInput(window, {(unsigned)(bridge::Now() / 1000000), kind, e.a, e.b, e.c, e.d}, kMillisecondsPerSecond,
+		           true);
+	};
+	switch (e.kind)
+	{
+	case wire::kEventMove:
+		in.mouseX = std::clamp(e.a, 0, std::max(window->width - 1, 0));
+		in.mouseY = std::clamp(e.b, 0, std::max(window->height - 1, 0));
+		Post(ToHandle(window), WM_MOUSEMOVE, ButtonFlags(), PointParam(in.mouseX, in.mouseY));
+		break;
+	case wire::kEventRelative:
+		in.deltaX += e.a;
+		in.deltaY += e.b;
+		break;
+	case wire::kEventButton:
+		apply("button");
+		break;
+	case wire::kEventWheel:
+		apply("wheel");
+		break;
+	case wire::kEventKey:
+		apply("key");
+		break;
+	case wire::kEventFocus:
+		// The game is not told, or it would stop to draw. It must not go on with what was held down.
+		if (!e.a)
+			ReleaseBridgeInput(window);
+		break;
+	default:
+		fprintf(stderr, "bw1: unknown bridge event %u\n", e.kind);
+		std::abort();
+	}
+}
+#endif
+
 void SetAppActive(bool active) { g_appActive = active; }
 bool AppActive() { return g_appActive; }
 
@@ -918,11 +982,8 @@ void Pump(int waitMs)
 	else if (bridge::Active())
 	{
 		if (Window* window = MainWindow())
-			bridge::PumpInput([](const FrameReplay::Event& e, unsigned hz, void* target) {
-				if (e.kind == "focus" && !e.a)
-					ReleaseAllInput();
-				else
-					ApplyInput(static_cast<Window*>(target), e, hz, true);
+			bridge::PumpInput([](const wire::Event& e, void* target) {
+				BridgeInput(static_cast<Window*>(target), e);
 			}, window);
 	}
 #endif
@@ -1046,7 +1107,7 @@ BOOL WINAPI SetCursorPos(int X, int Y)
 {
 #ifdef BW1_UNREAL_BRIDGE
 	if (bw1::bridge::Active())
-		bw1::bridge::CursorSet(X, Y);
+		bw1::bridge::CursorSet();
 #endif
 	Input().mouseX = X;
 	Input().mouseY = Y;

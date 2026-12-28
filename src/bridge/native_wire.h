@@ -1,69 +1,182 @@
-// BW1 native bridge v1. Little endian, sizeof(float) == 4, no host pointers.
-// A Unix stream inherited as BW1_BRIDGE_FD. Each Step + input_count Events
-// requests exactly one Present + payload. Quit has no reply.
+// The frame protocol between bw1-native and its Unreal renderer, version 2.
+// The same file is in both repositories: bw1-native/src/bridge/native_wire.h and
+// unreal-bw1/game/native_wire.h.
+//
+// The two processes share a connected Unix stream, which the game inherits as
+// BW1_BRIDGE_FD. They run in lockstep: one Step (and its events) lets the game run
+// until it next presents a frame, and that frame comes back as one Present (and its
+// payload). The game's clock moves only by the steps' dt, so a frame shows exactly the
+// moment that Unreal draws it for, with the input that Unreal had by then.
+//
+// The scene is retained: a Present carries the entities that are new or differ from what
+// was last sent, and the ids of those that are gone. Poses are sent in full for every
+// frame. Little endian, no host pointers. Everything is in the game's own space (metres,
+// Y up); a matrix is three rows of axes, then the origin.
 #pragma once
+
 #include <stdint.h>
-namespace bw1::wire {
-#pragma pack(push,4)
-struct Step {
-    uint32_t magic; // 0x31515742
-    uint32_t flags; // 1 request RGBA, 2 quit, 4 drive camera, 8 enable link
-    uint32_t input_count, sample;
-    float eye[3], focus[3];
+
+namespace bw1::wire
+{
+#pragma pack(push, 4)
+
+constexpr uint32_t kStepMagic = 0x32515742;    // "BWQ2"
+constexpr uint32_t kPresentMagic = 0x32505742; // "BWP2"
+
+enum StepFlags : uint32_t
+{
+	kStepPicture = 1, // Draw the game's own picture as well, and send it.
+	kStepQuit = 2,    // Close the game. There is no reply.
 };
-struct Event {
-    uint32_t kind; // 1 move, 2 relative, 3 button, 4 wheel, 5 key, 6 focus
-    int32_t a,b,c,d; // As in BW1FRAMES1. key = vk,scan,extended,down
+
+struct Step
+{
+	uint32_t magic;
+	uint32_t flags;
+	uint32_t event_count;
+	uint32_t reserved;
+	double   dt; // How far the game's clock moves for this frame, in seconds.
 };
-// All transforms in original game space. IDs must be stable for the lifetime
-// of their objects. Use mesh_key consistently across entities, poses and aliases.
-struct Entity {
-    uint32_t id, serial;
-    int32_t mesh; // pack index, or -1
-    uint32_t mesh_key, object_type, flags; // flags: 1 morph, 2 has colour
-    float matrix[12], sink, cut; // cut defaults to 1
-    uint32_t colour; // ARGB
+
+enum EventKind : uint32_t
+{
+	kEventMove = 1,     // a, b: the cursor's place in the game's picture, in its pixels.
+	kEventRelative = 2, // a, b: how far the mouse itself moved, in its pixels.
+	kEventButton = 3,   // a: 0 left, 1 right, 2 middle. b: down.
+	kEventWheel = 4,    // a: in units of 120 for each notch.
+	kEventKey = 5,      // a: virtual key. b: scan code. c: extended. d: down.
+	kEventFocus = 6,    // a: the window has the focus.
 };
-struct Mist {
-    uint32_t id;
-    float position[3], radius, height, color[4];
+
+struct Event
+{
+	uint32_t kind;
+	int32_t  a, b, c, d;
 };
-struct Bones {
-    uint32_t id; // 0 for hand
-    int32_t mesh;
-    uint32_t mesh_key, count; // immediately followed by count * float[12] world matrices
+
+enum EntityFlags : uint32_t
+{
+	kEntityMorph = 1,  // Draped over the land.
+	kEntityColour = 2, // Drawn in `colour`.
+	kEntityPosed = 4,  // Drawn by its Bones: only in the frames that have some for it.
 };
-struct Alias {
-    uint32_t mesh_key, bytes; // immediately followed by bytes of Mesh::signature() UTF8, no NUL
+
+struct Entity
+{
+	uint32_t id;          // Of this object for as long as it exists. Never 0.
+	int32_t  mesh;        // Index in AllMeshes.g3d, or -1 for a mesh known by its key only.
+	uint32_t mesh_key;    // Names a mesh within this session. See Alias.
+	uint32_t object_type; // OBJECT_TYPE, or ~0.
+	uint32_t flags;
+	uint32_t owner; // The entity this is a part of (an eye's body), or 0.
+	float    matrix[12];
+	float    sink;   // Lowered by this (negative) fraction of its mesh's height.
+	float    cut;    // How much of its height is built, 0 to 1.
+	uint32_t colour; // ARGB
 };
-struct Line { uint16_t text[256]; uint32_t color; float size; };
-struct Prompt {
-    uint16_t text[128];
-    float x,y;
-    uint32_t flags, mode, button, mouse, icon, color, tint, left;
+
+enum : uint32_t
+{
+	kHandId = 0xb0000000,    // The player's hand.
+	kAdvisorId = 0xc0000000, // The two advisors, + 0 and + 1.
 };
-struct Ring { float centre[3], radius; uint32_t color; };
-struct Present {
-    uint32_t magic; // 0x31505742
-    uint32_t flags; // 1 RGBA follows, 2 in game, 4 link valid, 8 hand placement valid
-    uint64_t frame;
-    double virtual_s;
-    uint32_t width, height, entity_count, mist_count, pose_count, alias_count;
-    uint32_t line_count, prompt_count, ring_count, glow_count;
-    char land[128]; // basename or game path, NUL terminated
-    float eye[3], focus[3], fov, near_plane; // horizontal radians
-    float hour, night, dusk_start, dusk_end, day, moon, sky_tint[3], light_tint[3];
-    uint64_t cursor_sets;
-    int32_t cursor_x, cursor_y;
-    uint64_t link_serial, link_frame;
-    float from_eye[3], from_focus[3], wanted_eye[3], wanted_focus[3];
-    uint32_t drivable, applied, features, hand, buttons;
-    float hand_at[3], distance, lift, mouse[2]; // mouse normalized 0..1
-    uint32_t hand_state, held;
-    float bars;
-    int32_t text_box[4];
+
+enum BonesFlags : uint32_t
+{
+	kBonesOverlay = 1, // Drawn over the world, close to the camera (the advisors).
 };
-// Payload order: Alias[], Entity[], Mist[], Bones[], Line[], Prompt[], Ring[],
-// float[3] glows[], and if flags&1 then width*height*4 top-down RGBA8 bytes.
+
+struct Bones
+{
+	uint32_t id; // Of an entity, or one of the above, which have no entity.
+	int32_t  mesh;
+	uint32_t mesh_key;
+	uint32_t flags;
+	uint32_t count; // Followed by count * float[12], each from its bone's space to the world.
+};
+
+// Follows the first use of a mesh that is not in AllMeshes.g3d.
+struct Alias
+{
+	uint32_t mesh_key;
+	uint32_t bytes; // Followed by this many of its bw1_formats::Mesh::signature(), without a NUL.
+};
+
+struct Mist
+{
+	uint32_t id;
+	float    position[3], radius, height, color[4];
+};
+
+struct Line
+{
+	uint16_t text[256];
+	uint32_t color; // ARGB
+	float    size;
+};
+
+struct Prompt
+{
+	uint16_t text[128];
+	float    x, y;
+	uint32_t flags, mode, button, mouse, icon, color, tint, left;
+};
+
+struct Ring
+{
+	float    centre[3], radius;
+	uint32_t color;
+};
+
+struct Glow
+{
+	float at[3];
+};
+
+enum PresentFlags : uint32_t
+{
+	kPresentPicture = 1, // The game's picture follows.
+	kPresentInGame = 2,  // A land is loaded.
+	kPresentReset = 4,   // Forget all entities sent before this frame.
+	// Something is on screen that only the game's own picture shows: no land is loaded, or
+	// there is a film, a menu, a dialog, a room of the temple or a fade. Set with or without
+	// kStepPicture. Not for subtitles, prompts, the cinematic bars or the hand.
+	kPresentPictureOnly = 8,
+};
+
+struct Present
+{
+	uint32_t magic;
+	uint32_t flags;
+	uint64_t frame;
+	double   clock; // The game's clock, in seconds.
+	uint32_t width, height; // Of the game's picture, which the cursor and the text use.
+
+	uint32_t alias_count, entity_count, removed_count, bones_count;
+	uint32_t mist_count, line_count, prompt_count, ring_count, glow_count;
+
+	char  land[128]; // Its script or file, NUL terminated.
+	float eye[3], focus[3];
+	float fov; // Across the picture, in radians.
+	float near_plane;
+
+	float hour, night, dusk_start, dusk_end, day, moon, sky_tint[3], light_tint[3];
+
+	uint64_t cursor_sets; // How many times the game has put the cursor somewhere itself,
+	int32_t  cursor_x, cursor_y; // and where it is now.
+
+	float   bars; // The cinematic bars, 0 to 1.
+	int32_t text_box[4];
+};
+
+// Payload order: Alias[], Entity[], uint32_t removed ids[], Bones[], Mist[], Line[],
+// Prompt[], Ring[], Glow[], and with kPresentPicture width * height * 4 bytes of RGBA8,
+// from the top down.
+
 #pragma pack(pop)
+
+static_assert(sizeof(Step) == 24 && sizeof(Event) == 20 && sizeof(Entity) == 84);
+static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
+static_assert(sizeof(Line) == 520 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
+static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

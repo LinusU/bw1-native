@@ -1,39 +1,117 @@
-// One game presentation per request on a private inherited Unix stream. The
+// One game presentation per step on a private inherited Unix stream. The
 // guest can never get ahead of Unreal, even when it is held for a comparison.
+
+// The game's x86 layout checks are disabled in compat/include/assert.h.
+// The wire's belong to the transport and must be checked on the host.
+#include <assert.h>
+#undef static_assert
 #include "bridge.h"
+#include "frame_replay.h"
 #include "gpu.h"
 #include "headless.h"
 #include "user32_internal.h"
 
+#include <pthread.h>
 #include <sys/socket.h>
+#include <sys/time.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <atomic>
-#include <climits>
-#include <mutex>
 #include <cerrno>
+#include <chrono>
+#include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <thread>
 
-// The game's x86 layout checks are disabled in compat/include/assert.h.
-// These sizes belong to the transport and must be checked on the host.
-#undef static_assert
-static_assert(sizeof(bw1::wire::Step) == 40 && sizeof(bw1::wire::Event) == 20);
-static_assert(sizeof(bw1::wire::Present) == 428 && sizeof(bw1::wire::Entity) == 84);
-static_assert(sizeof(bw1::wire::Bones) == 16 && sizeof(bw1::wire::Mist) == 40);
-static_assert(sizeof(bw1::wire::Line) == 520 && sizeof(bw1::wire::Prompt) == 296 && sizeof(bw1::wire::Ring) == 20);
 namespace bw1::bridge
 {
 namespace
 {
+constexpr int64_t kMillisecond = 1000000;
+
+int64_t RealNow()
+{
+	return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
+	    .count();
+}
+
+// The game's clock. A step moves it, and then it stands still, so that everything in a frame is
+// computed for the same moment. A frame that takes longer than the grace (a loading screen, or a
+// loop that waits for something without presenting) goes on in real time from there.
+//
+// The game's other threads wait in real time and must not see time stop: their clock runs on
+// between the steps, a little ahead of the first thread's, and never back.
+struct Clock
+{
+	static constexpr int64_t kGrace = 50 * kMillisecond;
+	// How far the other threads can get ahead while the game waits for a step.
+	static constexpr int64_t kAhead = 100 * kMillisecond;
+
+	std::mutex mutex;
+	// The clock starts after ten minutes of uptime: the game takes a tick count of zero as "not set".
+	int64_t base = 600000 * kMillisecond;
+	int64_t since = RealNow();
+	int64_t grace = kGrace;
+	bool    waiting = false;
+	int64_t others = 0;
+
+	// Only for the first thread, which is also the only one that moves the clock. It stands still
+	// from when a frame is finished.
+	int64_t First() const
+	{
+		return waiting ? base : base + std::max<int64_t>(0, RealNow() - since - grace);
+	}
+
+	int64_t Other()
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		auto                        real = RealNow() - since;
+		others = std::max(others, base + (waiting ? std::min(real, kAhead) : real));
+		return others;
+	}
+
+	void Wait()
+	{
+		auto                        now = First();
+		std::lock_guard<std::mutex> lock(mutex);
+		base = now;
+		since = RealNow();
+		waiting = true;
+	}
+
+	void Step(double dt)
+	{
+		std::lock_guard<std::mutex> lock(mutex);
+		base += std::llround(dt * 1e9);
+		since = RealNow();
+		waiting = false;
+	}
+
+	// There are no more steps, so the game goes on by itself.
+	void Release()
+	{
+		auto                        now = First();
+		std::lock_guard<std::mutex> lock(mutex);
+		base = now;
+		since = RealNow();
+		waiting = false;
+		grace = 0;
+	}
+};
+
 struct Connection
 {
 	std::atomic<int>         fd{-1};
+	bool                     launched = false;
+	Clock                    clock;
+	int64_t                  date = 0; // Unix time in microseconds of clock 0, or 0 for the real one.
 	std::mutex               cursorMutex;
-	unsigned                 hz = 60;
-	unsigned                 frame = 0;
+	uint64_t                 frame = 0;
 	uint64_t                 sets = 0;
-	int                      cursorX = 0, cursorY = 0;
 	wire::Step               step{};
 	std::vector<wire::Event> events;
 	std::vector<uint8_t>     pixels;
@@ -45,37 +123,59 @@ struct Connection
 		auto* socket = getenv("BW1_BRIDGE_FD");
 		if (!socket)
 			return;
-		auto* refresh = getenv("BW1_BRIDGE_HZ");
-		if (refresh)
-			hz = atoi(refresh);
 		char* end;
 		long  n = strtol(socket, &end, 10);
 		int   yes = 1;
-		if (!Headless() || FrameReplay::Get() || n < 0 || n > INT_MAX || !*socket || *end || !hz || hz > 1000 ||
+		if (!Headless() || FrameReplay::Get() || n < 0 || n > INT_MAX || !*socket || *end ||
 		    setsockopt(n, SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof(yes)) != 0)
 		{
 			fprintf(stderr, "bw1: invalid native bridge launch\n");
 			std::abort();
 		}
+		// A frame should fit, so that the two ends don't take turns to copy it in small pieces.
+		int size = 4 << 20;
+		setsockopt(n, SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
+		setsockopt(n, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+		if (auto* text = getenv("BW1_BRIDGE_DATE"))
+			date = strtoll(text, nullptr, 10) * 1000000 - clock.base / 1000;
+		launched = true;
 		fd = (int)n;
 	}
 
+	// The other end is gone or wants the game to close. It saves and exits by itself, but not
+	// from everywhere.
 	void Stop()
 	{
+		if (fd < 0)
+			return;
 		close(fd);
 		fd = -1;
 		step = {};
 		events.clear();
+		clock.Release();
+		// The first-run profile dialog loops until a player responds and
+		// ignores SC_CLOSE. No game is running to autosave at this point.
+		if (!enteredGame)
+		{
+			std::fflush(nullptr);
+			std::_Exit(0);
+		}
+		// During a cutscene the game puts off closing until it is over.
+		std::thread([] {
+			std::this_thread::sleep_for(std::chrono::seconds(20));
+			std::fflush(nullptr);
+			std::_Exit(0);
+		}).detach();
 		if (auto* window = user32::MainWindow())
 			user32::Post(user32::ToHandle(window), WM_SYSCOMMAND, SC_CLOSE, 0);
 	}
 
-	bool Transfer(void* bytes, size_t count, bool write)
+	bool Receive(void* bytes, size_t count)
 	{
 		auto* p = static_cast<uint8_t*>(bytes);
 		while (count)
 		{
-			ssize_t n = write ? ::send(fd, p, count, 0) : ::recv(fd, p, count, 0);
+			ssize_t n = ::recv(fd, p, count, 0);
 			if (n < 0 && errno == EINTR)
 				continue;
 			if (n <= 0)
@@ -86,35 +186,87 @@ struct Connection
 		return true;
 	}
 
-	void Next()
+	bool Send(iovec* parts, int count)
 	{
-		if (!Transfer(&step, sizeof(step), false) || step.magic != 0x31515742 ||
-		    step.input_count > 65536 - events.size())
-			return Stop();
-		if (step.flags & 2)
+		while (count)
 		{
-			// The first-run profile dialog loops until a player responds and
-			// ignores SC_CLOSE. No game is running to autosave at this point.
-			if (!enteredGame)
+			if (!parts->iov_len)
 			{
-				std::fflush(nullptr);
-				std::_Exit(0);
+				++parts;
+				--count;
+				continue;
 			}
-			return Stop();
+			msghdr message{};
+			message.msg_iov = parts;
+			message.msg_iovlen = count;
+			ssize_t n = ::sendmsg(fd, &message, 0);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				return false;
+			for (size_t left = n; left;)
+			{
+				auto part = std::min(left, parts->iov_len);
+				parts->iov_base = static_cast<uint8_t*>(parts->iov_base) + part;
+				parts->iov_len -= part;
+				left -= part;
+				if (!parts->iov_len)
+				{
+					++parts;
+					--count;
+				}
+			}
 		}
-		// A loading screen can present more than once between message pumps.
-		// Keep the earlier edges until the UI thread consumes them.
-		if (!step.input_count)
-			return;
-		auto pending = events.size();
-		events.resize(pending + step.input_count);
-		if (!Transfer(events.data() + pending, step.input_count * sizeof(wire::Event), false))
-			Stop();
+		return true;
 	}
 
-	template <typename T> bool Send(std::vector<T>& data)
+	void Next()
 	{
-		return Transfer(data.data(), data.size() * sizeof(T), true);
+		if (!clock.waiting)
+			clock.Wait();
+		if (!Receive(&step, sizeof(step)) || step.magic != wire::kStepMagic || !(step.dt >= 0) ||
+		    step.event_count > 65536 - events.size() || (step.flags & wire::kStepQuit))
+			return Stop();
+		// A loading screen can present more than once between message pumps.
+		// Keep the earlier edges until the UI thread consumes them.
+		if (step.event_count)
+		{
+			auto pending = events.size();
+			events.resize(pending + step.event_count);
+			if (!Receive(events.data() + pending, step.event_count * sizeof(wire::Event)))
+				return Stop();
+		}
+		clock.Step(std::min(step.dt, 10.0));
+	}
+
+	void Picture(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int height)
+	{
+		if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h)
+			return;
+		auto* copy = gpu::DownloadBegin(texture, w, h);
+		if (!copy)
+			return;
+		struct Crop
+		{
+			int                   w, x, y, width, height;
+			std::vector<uint8_t>& pixels;
+		} crop{w, x, y, width, height, pixels};
+		auto grab = [](const void* src, size_t, void* user) {
+			auto& c = *static_cast<Crop*>(user);
+			c.pixels.resize((size_t)c.width * c.height * 4);
+			for (int row = 0; row < c.height; ++row)
+			{
+				auto* from = (const uint8_t*)src + ((size_t)(row + c.y) * c.w + c.x) * 4;
+				auto* to = c.pixels.data() + (size_t)row * c.width * 4;
+				memcpy(to, from, c.width * 4);
+				for (int i = 3; i < c.width * 4; i += 4)
+					to[i] = 255;
+			}
+		};
+		if (gpu::DownloadFinish(copy, true, grab, &crop) == 1)
+			packet.header.flags |= wire::kPresentPicture;
+		else
+			pixels.clear();
 	}
 };
 
@@ -123,38 +275,52 @@ Connection& State()
 	static Connection* state = new Connection;
 	return *state;
 }
+
+template <typename T> iovec Part(std::vector<T>& data)
+{
+	return {data.data(), data.size() * sizeof(T)};
+}
 } // namespace
 
 bool Active()
 {
 	return State().fd >= 0;
 }
-const wire::Step& Request()
+
+bool Launched()
 {
-	return State().step;
+	return State().launched;
 }
 
-void PumpInput(void (*send)(const FrameReplay::Event&, unsigned, void*), void* window)
+uint64_t Now()
+{
+	auto& clock = State().clock;
+	return pthread_main_np() ? clock.First() : clock.Other();
+}
+
+int64_t WallTime()
+{
+	if (State().date)
+		return State().date + Now() / 1000;
+	timeval now{};
+	gettimeofday(&now, nullptr);
+	return int64_t(now.tv_sec) * 1000000 + now.tv_usec;
+}
+
+void PumpInput(void (*send)(const wire::Event&, void*), void* window)
 {
 	auto& s = State();
 	if (!s.step.magic)
 		s.Next();
-	constexpr const char* kinds[] = {"", "move", "relative", "button", "wheel", "key", "focus"};
 	for (const auto& event : s.events)
-	{
-		if (event.kind == 0 || event.kind >= std::size(kinds))
-			return s.Stop();
-		send({s.frame, kinds[event.kind], event.a, event.b, event.c, event.d}, s.hz, window);
-	}
+		send(event, window);
 	s.events.clear();
 }
 
-void CursorSet(int x, int y)
+void CursorSet()
 {
 	auto&                       s = State();
 	std::lock_guard<std::mutex> lock(s.cursorMutex);
-	s.cursorX = x;
-	s.cursorY = y;
 	s.sets++;
 }
 
@@ -165,68 +331,47 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 		s.Next();
 	if (s.fd < 0)
 		return;
+	s.clock.Wait();
 	auto& p = s.packet;
 	p.aliases.clear();
 	p.entities.clear();
+	p.removed.clear();
+	p.bones.clear();
 	p.mists.clear();
-	p.poses.clear();
 	p.lines.clear();
 	p.prompts.clear();
 	p.rings.clear();
 	p.glows.clear();
+	s.pixels.clear();
 	auto& head = p.header;
 	head = {};
-	head.magic = 0x31505742;
+	head.magic = wire::kPresentMagic;
 	head.frame = ++s.frame;
-	head.virtual_s = double(s.frame) / s.hz;
+	head.clock = Now() / 1e9;
 	head.width = width;
 	head.height = height;
 	{
 		std::lock_guard<std::mutex> lock(s.cursorMutex);
 		head.cursor_sets = s.sets;
-		head.cursor_x = s.cursorX;
-		head.cursor_y = s.cursorY;
+		head.cursor_x = user32::Input().mouseX;
+		head.cursor_y = user32::Input().mouseY;
 	}
 
-	// Overlap the GPU copy with gathering world state. Modern view normally
-	// skips the GPU transfer and the full-size pixel buffer entirely.
-	auto* copy = (s.step.flags & 1) ? gpu::DownloadBegin(texture, w, h) : nullptr;
-	Snapshot(p, s.step);
-	s.enteredGame |= (head.flags & 2) != 0;
+	Snapshot(p);
+	s.enteredGame |= (head.flags & wire::kPresentInGame) != 0;
 	head.entity_count = p.entities.size();
+	head.removed_count = p.removed.size();
 	head.mist_count = p.mists.size();
 	head.line_count = p.lines.size();
 	head.prompt_count = p.prompts.size();
 	head.ring_count = p.rings.size();
-	head.glow_count = p.glows.size() / 3;
-	s.pixels.clear();
-	if (copy)
-	{
-		struct Crop
-		{
-			int                   w, x, y, width, height;
-			std::vector<uint8_t>& pixels;
-		} crop{w, x, y, width, height, s.pixels};
-		auto grab = [](const void* src, size_t, void* user) {
-			auto& c = *static_cast<Crop*>(user);
-			c.pixels.resize((size_t)c.width * c.height * 4);
-			for (int row = 0; row < c.height; ++row)
-			{
-				auto* from = (const uint8_t*)src + ((row + c.y) * c.w + c.x) * 4;
-				auto* to = c.pixels.data() + row * c.width * 4;
-				memcpy(to, from, c.width * 4);
-				for (int i = 3; i < c.width * 4; i += 4)
-					to[i] = 255;
-			}
-		};
-		if (x < 0 || y < 0 || width <= 0 || height <= 0 || x + width > w || y + height > h)
-			gpu::DownloadCancel(copy);
-		else if (gpu::DownloadFinish(copy, true, grab, &crop) == 1)
-			head.flags |= 1;
-	}
-	if (!s.Transfer(&head, sizeof(head), true) || !s.Send(p.aliases) || !s.Send(p.entities) || !s.Send(p.mists) ||
-	    !s.Send(p.poses) || !s.Send(p.lines) || !s.Send(p.prompts) || !s.Send(p.rings) || !s.Send(p.glows) ||
-	    !s.Send(s.pixels))
+	head.glow_count = p.glows.size();
+	if (s.step.flags & wire::kStepPicture)
+		s.Picture(texture, w, h, x, y, width, height);
+	iovec parts[] = {{&head, sizeof(head)}, Part(p.aliases), Part(p.entities), Part(p.removed), Part(p.bones),
+	                 Part(p.mists),         Part(p.lines),   Part(p.prompts),  Part(p.rings),   Part(p.glows),
+	                 Part(s.pixels)};
+	if (!s.Send(parts, std::size(parts)))
 		return s.Stop();
 	s.Next();
 }

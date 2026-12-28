@@ -1,12 +1,9 @@
 #pragma once
 
-#include "frame_replay.h"
 #include "native_wire.h"
 #include <vector>
 
 struct SDL_GPUTexture;
-class GCamera;
-struct LHPoint;
 
 namespace bw1::bridge
 {
@@ -14,19 +11,31 @@ namespace bw1::bridge
 struct Packet
 {
 	wire::Present             header{};
-	std::vector<uint8_t>      aliases, poses;
+	std::vector<uint8_t>      aliases;
 	std::vector<wire::Entity> entities;
+	std::vector<uint32_t>     removed;
+	std::vector<uint8_t>      bones;
 	std::vector<wire::Mist>   mists;
 	std::vector<wire::Line>   lines;
 	std::vector<wire::Prompt> prompts;
 	std::vector<wire::Ring>   rings;
-	std::vector<float>        glows;
+	std::vector<wire::Glow>   glows;
 };
 
-bool              Active();
-const wire::Step& Request();
-void              PumpInput(void (*send)(const FrameReplay::Event&, unsigned, void*), void* window);
-void              CursorSet(int x, int y);
-void              Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int height);
-void              Snapshot(Packet& packet, const wire::Step& request);
+// Whether the other end is still there.
+bool Active();
+// Whether the game was started by the other end, and so runs on the bridge's clock until it exits.
+bool Launched();
+// The bridge's clock, in nanoseconds.
+uint64_t Now();
+// Unix time in microseconds. It is the real one, unless BW1_BRIDGE_DATE sets when the game starts.
+int64_t WallTime();
+
+// Hands the events of the steps received so far to `send`, in order.
+void PumpInput(void (*send)(const wire::Event&, void*), void* window);
+// The game has placed the cursor itself.
+void CursorSet();
+// Sends the frame that the game has just finished, and waits for the step to its next one.
+void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int height);
+void Snapshot(Packet& packet);
 } // namespace bw1::bridge

@@ -76,29 +76,6 @@ if(BW1_SANITIZE)
 endif()
 
 option(BW1_UNREAL_BRIDGE "Enable the native Unreal frame bridge" OFF)
-if(BW1_UNREAL_BRIDGE)
-  # The controller must see the final player camera before projection, culling
-  # and picking. Instrument only this build's copy, leaving the fork untouched.
-  set(camera ${BW1_DECOMP_DIR}/src/Black/Camera.cpp)
-  set(hooked ${CMAKE_BINARY_DIR}/generated/Camera.cpp)
-  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${camera})
-  file(READ ${camera} source)
-  set(call "LH3DTech::UpdateCamera(origin, focus);")
-  string(REGEX MATCHALL "LH3DTech::UpdateCamera[(]origin, focus[)]" matches "${source}")
-  if(NOT matches STREQUAL "LH3DTech::UpdateCamera(origin, focus)")
-    message(FATAL_ERROR "Expected one player camera update in ${camera}")
-  endif()
-  string(REPLACE "${call}" "bw1::bridge::Camera(*this, origin, focus); ${call}" source "${source}")
-  file(CONFIGURE OUTPUT ${hooked} CONTENT "#include <bridge_camera.h>\n@source@" @ONLY)
-  foreach(prop COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES)
-    get_source_file_property(value ${camera} ${prop})
-    set_property(SOURCE ${hooked} PROPERTY ${prop} "${value}")
-  endforeach()
-  set_property(SOURCE ${hooked} APPEND PROPERTY INCLUDE_DIRECTORIES
-    ${BW1_DECOMP_DIR}/src/Black ${CMAKE_SOURCE_DIR}/src/bridge)
-  list(REMOVE_ITEM BW1_UNITS_runblack ${camera})
-  list(APPEND BW1_UNITS_runblack ${hooked})
-endif()
 
 # What the compiler launcher consists of.
 set(BW1_LAUNCHER_FILES ${CMAKE_SOURCE_DIR}/tools/x87_single.py ${CMAKE_SOURCE_DIR}/tools/float_orders.json)
@@ -173,11 +150,11 @@ target_compile_definitions(bw1_compat PRIVATE NOMINMAX)
 target_sources(bw1_fork_native PRIVATE src/replay_state.cpp)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
 if(BW1_UNREAL_BRIDGE)
-  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/world.cpp)
+  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/scene.cpp src/bridge/world.cpp)
   target_include_directories(bw1_compat PRIVATE compat/src src/bridge)
   target_compile_definitions(bw1_compat PRIVATE BW1_UNREAL_BRIDGE=1)
-  # It includes the game's headers, which need the min and max macros.
-  set_source_files_properties(src/bridge/world.cpp PROPERTIES
+  # They include the game's headers, which need the min and max macros.
+  set_source_files_properties(src/bridge/scene.cpp src/bridge/world.cpp PROPERTIES
     COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
 endif()
 # Do not let Clang turn the UTF-16 length loop into a call to the host
