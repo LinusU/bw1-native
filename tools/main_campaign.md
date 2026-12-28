@@ -40,7 +40,7 @@ in `live/`. At 30 Hz we capture frame 1 and every 1,800 frames thereafter.
 ```sh
 id=$(tail -n 1 local/frame-campaigns/main/recordings.txt)
 .venv/bin/python tools/frame_replay.py compare "local/frame-recordings/$id" "local/check-$id" \
-    --build build-frames --clock-reads
+    --build build --clock-reads
 .venv/bin/python tools/frame_replay.py compare "local/frame-recordings/$id" "local/check-x86-$id" \
     --rebuilt ../bw1-decomp/build/BW1W120/runblack-linked.exe --reference "local/check-$id"
 ```

@@ -113,7 +113,7 @@ run=20261217-101151
 rec=local/frame-recordings/$run
 .venv/bin/python tools/frame_replay.py extract "$run" "$rec"
 .venv/bin/python tools/frame_replay.py compare "$rec" "local/frame-comparisons/$run" \
-    --build build-frames --every 1800
+    --build build --every 1800
 ```
 
 Extraction plays the timed input once on the original and measures the virtual
@@ -140,7 +140,7 @@ images, stop reasons and frame counts. See `native/result.json` and
 
 ```sh
 .venv/bin/python tools/frame_replay.py compare "$rec" "local/recheck-$run" \
-    --build build-frames --every 1800 --reference "local/frame-comparisons/$run"
+    --build build --every 1800 --reference "local/frame-comparisons/$run"
 ```
 
 ### Comparing simulation clocks
@@ -155,7 +155,7 @@ times in fixed-rate mode, so both modes can reuse the same original run.
 
 ```sh
 .venv/bin/python tools/frame_replay.py compare "$rec" "local/clock-$run" \
-    --build build-frames --every 1800 --reference-clock \
+    --build build --every 1800 --reference-clock \
     --reference "local/frame-comparisons/$run"
 ```
 
@@ -213,7 +213,7 @@ check uses only the extracted recording and native build.
 
 ```sh
 .venv/bin/python tools/frame_replay.py repeat "$rec" "local/repeat-$run" \
-    --build build-frames --every 150
+    --build build --every 150
 ```
 
 The command requires identical RGB pixels at every checkpoint, identical
