@@ -77,29 +77,54 @@ endif()
 
 option(BW1_UNREAL_BRIDGE "Enable the native Unreal frame bridge" OFF)
 option(BW1_BRIDGE_CHECK "Compare what the game draws with what the bridge sends (slow)" OFF)
-if(BW1_UNREAL_BRIDGE AND BW1_BRIDGE_CHECK)
-  # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
-  # the Z sorter. Only this build's copies report it.
-  foreach(unit LH3DPrimitive LH3DObject)
-    set(original ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development/${unit}.cpp)
-    set(checked ${CMAKE_BINARY_DIR}/generated/${unit}.cpp)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${original})
-    file(READ ${original} source)
-    string(REGEX REPLACE
-      "(\nvoid [_a-z ]*LH3DPrimitive::Draw(Lit|Complex|Froz|Snow|EnvMap|RefMap|CutByPlane|WithVertical|Unclipped|InBuild|SpecialLight|Unlit|Cage|VolLight|LightMap|[(])[^{]*{)"
-      "\\1\nbw1::bridge::Drew(this);" source "${source}")
-    string(REPLACE "\nvoid LH3DMeshedObject::AddDrawing()\n{"
-      "\nvoid LH3DMeshedObject::AddDrawing()\n{\nbw1::bridge::Queued(this);" source "${source}")
-    file(CONFIGURE OUTPUT ${checked} CONTENT "#include <check.h>\n@source@" @ONLY)
-    set_property(SOURCE ${checked} APPEND PROPERTY INCLUDE_DIRECTORIES
-      ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development ${CMAKE_SOURCE_DIR}/src/bridge)
-    foreach(lib ${BW1_UNIT_LIBS})
-      if(${original} IN_LIST BW1_UNITS_${lib})
-        list(REMOVE_ITEM BW1_UNITS_${lib} ${original})
-        list(APPEND BW1_UNITS_${lib} ${checked})
-      endif()
-    endforeach()
+
+# Compile a copy of one of the game's sources that calls the bridge too. The fork stays as it is.
+# After the header that declares the calls come pairs of an expression and its replacement.
+function(bw1_hook unit header)
+  set(original ${BW1_DECOMP_DIR}/src/${unit}.cpp)
+  get_filename_component(name ${unit} NAME)
+  get_filename_component(folder ${original} DIRECTORY)
+  set(hooked ${CMAKE_BINARY_DIR}/generated/${name}.cpp)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${original})
+  file(READ ${original} source)
+  set(i 2)
+  while(i LESS ARGC)
+    math(EXPR next "${i} + 1")
+    set(from "${ARGV${i}}")
+    string(REGEX MATCH "${from}" found "${source}")
+    if(NOT found)
+      message(FATAL_ERROR "Found no ${from} in ${original}")
+    endif()
+    string(REGEX REPLACE "${from}" "${ARGV${next}}" source "${source}")
+    math(EXPR i "${i} + 2")
+  endwhile()
+  file(CONFIGURE OUTPUT ${hooked} CONTENT "#include <${header}>\n@source@" @ONLY)
+  foreach(prop COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES)
+    get_source_file_property(value ${original} ${prop})
+    if(value)
+      set_property(SOURCE ${hooked} PROPERTY ${prop} "${value}")
+    endif()
   endforeach()
+  set_property(SOURCE ${hooked} APPEND PROPERTY INCLUDE_DIRECTORIES ${folder} ${CMAKE_SOURCE_DIR}/src/bridge)
+  foreach(lib ${BW1_UNIT_LIBS})
+    if(${original} IN_LIST BW1_UNITS_${lib})
+      list(REMOVE_ITEM BW1_UNITS_${lib} ${original})
+      list(APPEND BW1_UNITS_${lib} ${hooked})
+      set(BW1_UNITS_${lib} ${BW1_UNITS_${lib}} PARENT_SCOPE)
+    endif()
+  endforeach()
+endfunction()
+
+if(BW1_UNREAL_BRIDGE)
+  if(BW1_BRIDGE_CHECK)
+    # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
+    # the Z sorter.
+    set(ways "Lit|Complex|Froz|Snow|EnvMap|RefMap|CutByPlane|WithVertical|Unclipped|InBuild|SpecialLight|Unlit|Cage|VolLight|LightMap|[(]")
+    bw1_hook(Lionhead/LH3DLib/development/LH3DPrimitive check.h
+      "(\nvoid [_a-z ]*LH3DPrimitive::Draw(${ways})[^{]*{)" "\\1\nbw1::bridge::Drew(this);")
+    bw1_hook(Lionhead/LH3DLib/development/LH3DObject check.h
+      "\nvoid LH3DMeshedObject::AddDrawing[(][)]\n{" "\\0\nbw1::bridge::Queued(this);")
+  endif()
 endif()
 
 # What the compiler launcher consists of.
