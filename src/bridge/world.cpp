@@ -81,21 +81,6 @@ void Hud(Packet& p, GGame& game)
 		h.text_box[1] = t->Region.start.y;
 		h.text_box[2] = t->Region.end.x;
 		h.text_box[3] = t->Region.end.y;
-		float scale = 1;
-		for (int i = 0; i < 4; i++)
-		{
-			auto& src = t->Lines[(t->CurrentLine + 2 * HELP_TEXT_NUM_LINES - i) % HELP_TEXT_NUM_LINES];
-			if (!src.Text)
-				break;
-			wire::Line line{};
-			Text(line.text, src.Text);
-			auto  rgb = src.Colour;
-			float alpha = i ? 255 * scale - 20 : 255 * std::clamp(t->ScrollProgress, 0.f, 1.f);
-			line.color = (uint32_t(alpha) << 24) | (rgb.r << 16) | (rgb.g << 8) | rgb.b;
-			line.size = 20 * scale;
-			p.lines.push_back(line);
-			scale *= i ? 0.93f : 0.86f;
-		}
 	}
 	for (auto* icon = KMIcon::First; icon && p.prompts.size() < 4; icon = icon->Next)
 	{
@@ -307,6 +292,7 @@ void Snapshot(Packet& p)
 	p.strands.swap(strands);
 	strands.clear();
 	p.strand_count = std::exchange(strand_count, 0);
+	Overlay(p);
 	if (!game || !LH3DMesh::g_pack || !GLandscape::Filename[0])
 	{
 		h.flags |= wire::kPresentPictureOnly;

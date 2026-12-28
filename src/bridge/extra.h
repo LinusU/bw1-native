@@ -4,8 +4,10 @@ struct HQMIXER__;
 class LH3DCreature;
 class LH3DObject;
 class Leash;
+struct LH3DColor;
 struct LH3DHair;
 struct LH3DSprite;
+struct LHRegion;
 
 namespace bw1::bridge
 {
@@ -22,4 +24,10 @@ void Rope(Leash& rope);
 void Screen(unsigned long& width, unsigned long& height);
 // Instead of the game sleeping while a sound that it stops gets quieter. In qmixer.cpp.
 void FadeOut(HQMIXER__* mixer, unsigned long channel, unsigned long milliseconds);
+
+// What is written on the screen, in overlay.cpp. Places are in pixels of it.
+
+// A word of a subtitle.
+void Word(const wchar_t* word, float x, float width, float y, float size, const LH3DColor& colour,
+          const LHRegion& region);
 } // namespace bw1::bridge

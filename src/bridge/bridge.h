@@ -48,6 +48,8 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 // Whether the frame that the game is at will be seen.
 bool Watched();
 void Snapshot(Packet& packet);
+// Takes what the game has written on the screen since the last frame.
+void Overlay(Packet& packet);
 // Ends a cutscene that keeps the game from closing. Returns whether the game waits for something
 // else, which a key ends.
 bool Leave();

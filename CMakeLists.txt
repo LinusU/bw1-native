@@ -141,6 +141,11 @@ if(BW1_UNREAL_BRIDGE)
   bw1_hook(Lionhead/LH3DLib/development/LH3DHair extra.h
     "colour.Set[(]LH3D_COLOR_OPAQUE, red, green, blue[)]"
     "\\0, bw1::bridge::Hair(*this, colour.GetColor(), thickness)")
+  # What is written on the screen.
+  bw1_hook(Black/HelpText extra.h
+    "Font->DrawTextRaw[(]word, "
+    "bw1::bridge::Word(word, region.X1() + x, width, region.Y1() + y + y_offset, TextSize, colour, region),
+			\\0")
   if(BW1_BRIDGE_CHECK)
     # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
     # the Z sorter.
@@ -225,7 +230,8 @@ target_compile_definitions(bw1_compat PRIVATE NOMINMAX)
 target_sources(bw1_fork_native PRIVATE src/replay_state.cpp)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
 if(BW1_UNREAL_BRIDGE)
-  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/scene.cpp src/bridge/world.cpp)
+  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/overlay.cpp src/bridge/scene.cpp
+    src/bridge/world.cpp)
   target_include_directories(bw1_compat PRIVATE compat/src src/bridge)
   target_compile_definitions(bw1_compat PRIVATE BW1_UNREAL_BRIDGE=1)
   if(BW1_BRIDGE_CHECK)
@@ -233,8 +239,8 @@ if(BW1_UNREAL_BRIDGE)
     target_compile_definitions(bw1_compat PRIVATE BW1_BRIDGE_CHECK=1)
   endif()
   # They include the game's headers, which need the min and max macros.
-  set_source_files_properties(src/bridge/check.cpp src/bridge/scene.cpp src/bridge/world.cpp PROPERTIES
-    COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
+  set_source_files_properties(src/bridge/check.cpp src/bridge/overlay.cpp src/bridge/scene.cpp src/bridge/world.cpp
+    PROPERTIES COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
 endif()
 # Do not let Clang turn the UTF-16 length loop into a call to the host
 # wcslen, which reads UTF-32 on macOS and underallocates game text.

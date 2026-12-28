@@ -38,6 +38,7 @@ STRAND = struct.Struct("<I4fI")
 POINT = struct.Struct("<3fI")
 SHAPE = struct.Struct("<I3fI")
 SKIN = struct.Struct("<3I")
+LINE = struct.Struct("<512sI2f")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
 STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS = 1, 2, 4, 8, 16, 32
 PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES, STRANDS = 1, 2, 4, 8, 16, 32, 64, 128
@@ -48,6 +49,7 @@ GRACE = 0.05  # A frame that takes longer than this in real time moves the clock
 
 assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20
 assert GESTURE.size == 72 and TRICON.size == 28 and SHAPE.size == 20
+assert LINE.size == 524
 
 
 class Closed(Exception):
@@ -87,6 +89,12 @@ def inside(bone, point):
     return dot(p, yz) / volume, dot(p, cross(z, x)) / volume, dot(p, cross(x, y)) / volume
 
 
+def written(record, payload, at, count):
+    """Records that start with a text."""
+    return [(text.decode("utf-16le").split("\0")[0], *rest)
+            for text, *rest in record.iter_unpack(payload[at:at + count * record.size])]
+
+
 class Frame:
     """One Present and its payload."""
 
@@ -120,9 +128,9 @@ class Frame:
             at += count * 48
         self.mists = payload[at:at + mists * 40]
         at += mists * 40
-        self.lines = [payload[at + i * 520:at + i * 520 + 512].decode("utf-16le").split("\0")[0]
-                      for i in range(lines)]
-        at += lines * 520 + prompts * 296
+        self.lines = written(LINE, payload, at, lines)
+        at += lines * LINE.size
+        at += prompts * 296
         self.rings = list(struct.iter_unpack("<4fI", payload[at:at + rings * 20]))
         at += rings * 20 + glows * 12
         self.counts = dict(prompts=prompts, rings=rings, glows=glows, lines=lines, mists=mists)
@@ -202,7 +210,7 @@ class Game:
             return None
         header = self.read(PRESENT.size)
         counts = struct.unpack_from("<2I9I", header, 24)
-        fixed = counts[3] * 84 + counts[4] * 4 + counts[6] * 40 + counts[7] * 520 + counts[8] * 296 + \
+        fixed = counts[3] * 84 + counts[4] * 4 + counts[6] * 40 + counts[7] * LINE.size + counts[8] * 296 + \
             counts[9] * 20 + counts[10] * 12
         payload = bytearray()
         for _ in range(counts[2]):

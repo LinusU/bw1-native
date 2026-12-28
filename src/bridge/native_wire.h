@@ -31,6 +31,7 @@ enum StepFlags : uint32_t
 	kStepTricons = 8,  // Append the Tricon records.
 	kStepShapes = 16,  // Append the Shape records.
 	kStepStrands = 32, // Append the Strand records.
+	kStepOverlay = 64, // Append the Plate and Label records.
 };
 
 struct Step
@@ -119,6 +120,7 @@ struct Line
 	uint16_t text[256];
 	uint32_t color; // ARGB
 	float    size;
+	float    y;     // The top of the line, in pixels of the game's picture.
 };
 
 struct Prompt
@@ -199,6 +201,23 @@ struct StrandPoint
 	uint32_t colour;      // ARGB
 };
 
+// What else the game writes on the screen in play: how the creature is, that the game is paused,
+// timers. The plates are behind the labels.
+struct Plate
+{
+	float    from[2], to[2]; // In pixels of the game's picture.
+	uint32_t colour;         // ARGB
+	uint32_t frame;          // 1: only its outline.
+};
+struct Label
+{
+	uint16_t text[64];
+	float    x, y, size; // In pixels of the game's picture; y is its top.
+	uint32_t colour;     // ARGB
+	uint32_t align;      // 0: x is its left end, 1: its right end, 2: its middle.
+	uint32_t style;      // 1: its letters turn, one after the other (HelpText::DrawPauseText).
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -212,6 +231,7 @@ enum PresentFlags : uint32_t
 	kPresentTricons = 32,  // Tricon records follow, because of kStepTricons.
 	kPresentShapes = 64,   // Shape records follow, because of kStepShapes.
 	kPresentStrands = 128, // Strand records follow, because of kStepStrands.
+	kPresentOverlay = 256, // Plate and Label records follow, because of kStepOverlay.
 };
 
 struct Present
@@ -243,15 +263,17 @@ struct Present
 // Prompt[], Ring[], Glow[], and with kPresentPicture width * height * 4 bytes of RGBA8,
 // from the top down. Then with kPresentGestures a uint32_t count and as many Gesture, and
 // with kPresentTricons a uint32_t count and as many Tricon, with kPresentShapes a
-// uint32_t count and as many Shape, and with kPresentStrands a uint32_t count and as many Strand.
+// uint32_t count and as many Shape, with kPresentStrands a uint32_t count and as many Strand,
+// and with kPresentOverlay a uint32_t count and as many Plate, and the same of Label.
 
 #pragma pack(pop)
 
 static_assert(sizeof(Step) == 24 && sizeof(Event) == 20 && sizeof(Entity) == 84);
 static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
-static_assert(sizeof(Line) == 520 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
+static_assert(sizeof(Line) == 524 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
 static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
+static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire
