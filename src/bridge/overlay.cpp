@@ -26,7 +26,7 @@ std::vector<wire::Label>  labels;
 float                     lineEnd;
 int                       rows;
 
-template <size_t N> void Text(uint16_t (&out)[N], const wchar_t* text, size_t count, size_t at = 0)
+template <size_t N> void Copy(uint16_t (&out)[N], const wchar_t* text, size_t count, size_t at = 0)
 {
 	while (count-- && *text && at + 1 < N)
 		out[at++] = *text++;
@@ -39,7 +39,7 @@ void Write(const wchar_t* text, size_t count, float x, float y, float size, uint
 	if (!(colour >> 24) || !(colour & 0xffffff)) // Unseen, or a shadow.
 		return;
 	wire::Label label{{}, x, y, size, colour, align, style};
-	Text(label.text, text, count);
+	Copy(label.text, text, count);
 	if (std::any_of(label.text, std::end(label.text), [](uint16_t c) { return c > ' '; }))
 		labels.push_back(label);
 }
@@ -95,7 +95,7 @@ void Word(const wchar_t* word, float x, float width, float y, float size, const 
 		lines.push_back({{}, LH3DColor(colour).GetColor(), size, y});
 	else if (at = has(lines.back()); x > lineEnd + 1 && at + 1 < std::size(lines.back().text))
 		lines.back().text[at++] = ' ';
-	Text(lines.back().text, word, wcslen(word), at);
+	Copy(lines.back().text, word, wcslen(word), at);
 	lineEnd = x + width;
 }
 
@@ -117,7 +117,7 @@ void Prompt(const PromptPlace& p, int mode, int button, int mouse, const wchar_t
 		if (align & KEYALIGN_AUTO_SIDE)
 			q.y += size * .5f;
 		q.mouse = CH_MOUSETYPE_NONE;
-		Text(q.text, key, wcslen(key));
+		Copy(q.text, key, wcslen(key));
 	}
 	else
 	{
@@ -125,7 +125,7 @@ void Prompt(const PromptPlace& p, int mode, int button, int mouse, const wchar_t
 		q.button = button;
 		q.mouse = mouse;
 		if (text)
-			Text(q.text, text, wcslen(text));
+			Copy(q.text, text, wcslen(text));
 	}
 	// The game draws its icons twice in a frame.
 	for (auto& old : prompts)
@@ -184,6 +184,11 @@ void Paused(const wchar_t* text, float distance, float fade, int middle)
 	auto& view = LH3DTech::g_info_transform;
 	float size = 2 * view.InvHalfTanFovY * view.HalfRes.x / distance;
 	Write(text, wcslen(text), view.HalfRes.x, middle - size * .5f, size, uint32_t(fade * 255) << 24 | 0xffffff, 2, 1);
+}
+
+void Text(const wchar_t* text, float x, float y, float size, const LH3DColor& colour)
+{
+	Write(text, wcslen(text), x, y, size, LH3DColor(colour).GetColor(), 0);
 }
 
 void Balloon(float left, float top, float right, float bottom, unsigned long upper, unsigned long lower)
