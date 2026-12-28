@@ -139,6 +139,9 @@ struct Connection
 		setsockopt(n, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
 		if (auto* text = getenv("BW1_BRIDGE_DATE"))
 			date = strtoll(text, nullptr, 10) * 1000000 - clock.base / 1000;
+		// To run the same twice, however long the loading takes.
+		if (auto* text = getenv("BW1_BRIDGE_GRACE"))
+			clock.grace = std::llround(strtod(text, nullptr) * 1e9);
 		launched = true;
 		fd = (int)n;
 	}
@@ -323,6 +326,16 @@ void CursorSet()
 	auto&                       s = State();
 	std::lock_guard<std::mutex> lock(s.cursorMutex);
 	s.sets++;
+}
+
+bool Watched()
+{
+	// To compare with what the game draws when it draws all the time.
+	static const bool always = getenv("BW1_BRIDGE_DRAW") != nullptr;
+	auto&             s = State();
+	// What is not of the land may not fill the picture, so there the next one shows the ones before it.
+	return always || !s.step.magic || (s.step.flags & wire::kStepPicture) ||
+	       (s.packet.header.flags & wire::kPresentPictureOnly);
 }
 
 void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int height)

@@ -12,6 +12,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -83,7 +84,32 @@ struct TexInfo
 	int w = 0, h = 0;
 };
 
-struct State
+// Commands, and what they draw.
+struct Stream
+{
+	std::vector<Cmd> cmds;
+	std::vector<Vertex> verts;
+	std::vector<uint32_t> idx;
+	std::vector<FFUniforms> uniforms;
+
+	void Clear()
+	{
+		cmds.clear();
+		verts.clear();
+		idx.clear();
+		uniforms.clear();
+	}
+};
+
+// The drawing of a picture that nobody may ever look at.
+struct Later
+{
+	SDL_GPUTexture* target = nullptr;
+	bool presented = false; // The next command is of another picture.
+	Stream stream;
+};
+
+struct State : Stream
 {
 	bool init_tried = false;
 	bool ok = false;
@@ -98,12 +124,13 @@ struct State
 	std::unordered_map<uint32_t, SDL_GPUSampler*> samplers;
 	SDL_GPUTexture* white = nullptr;
 
-	std::vector<Cmd> cmds;
 	std::vector<uint8_t> upload_data;
-	std::vector<Vertex> verts;
-	std::vector<uint32_t> idx;
-	std::vector<FFUniforms> uniforms;
 	std::vector<SDL_GPUTexture*> retire;
+	// While `lazy`, what draws into the textures that get presented waits here until something reads
+	// them. The oldest comes first.
+	bool lazy = false;
+	std::unordered_set<SDL_GPUTexture*> screens;
+	std::vector<Later> later;
 	std::unordered_set<SDL_GPUTexture*> fresh;
 	std::unordered_map<SDL_GPUTexture*, TexInfo> info;
 
@@ -353,13 +380,84 @@ uint32_t AlignUp(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
 
 void FreeRetired()
 {
+	if (S.retire.empty())
+		return;
+	std::unordered_set<SDL_GPUTexture*> named;
+	for (auto& later : S.later)
+		for (auto& c : later.stream.cmds)
+			named.insert({c.depth, c.tex[0], c.tex[1]});
+	std::vector<SDL_GPUTexture*> kept;
 	for (SDL_GPUTexture* t : S.retire)
 	{
+		if (named.count(t))
+		{
+			kept.push_back(t);
+			continue;
+		}
 		S.fresh.erase(t);
 		S.info.erase(t);
 		SDL_ReleaseGPUTexture(S.device, t);
 	}
-	S.retire.clear();
+	S.retire.swap(kept);
+}
+
+void LogStats()
+{
+	if (!S.log)
+		return;
+	Uint64 now = SDL_GetTicks();
+	if (now - S.last_log > 1000)
+	{
+		S.last_log = now;
+		Log("draws %u uploads %u (%u KB) readbacks %u flushes %u presents %u pipelines %u performed %u",
+		    S.stats.draws, S.stats.uploads, S.stats.upload_bytes >> 10, S.stats.readbacks, S.stats.flushes,
+		    S.stats.presents, S.stats.pipelines, S.stats.performed);
+		S.stats = {};
+	}
+}
+
+// Draws what waits for something to read `target`.
+void Perform(SDL_GPUTexture* target)
+{
+	auto it = std::find_if(S.later.begin(), S.later.end(), [&](auto& later) { return later.target == target; });
+	if (it == S.later.end())
+		return;
+	Stream stream = std::move(it->stream);
+	S.later.erase(it);
+	Flush(false);
+	std::swap(static_cast<Stream&>(S), stream);
+	Flush(false);
+	S.stats.performed++;
+}
+
+// Where the commands for `target` go.
+Stream& Into(SDL_GPUTexture* target)
+{
+	if (!S.lazy)
+	{
+		// A picture may show parts of the ones before it.
+		while (!S.later.empty())
+			Perform(S.later.front().target);
+		return S;
+	}
+	if (!S.screens.count(target))
+		return S;
+	auto it = std::find_if(S.later.begin(), S.later.end(), [&](auto& later) { return later.target == target; });
+	if (it == S.later.end())
+	{
+		S.later.push_back({target});
+	}
+	else if (it->presented)
+	{
+		it->stream.Clear();
+		it->presented = false;
+		std::rotate(it, it + 1, S.later.end());
+	}
+	else
+	{
+		return it->stream;
+	}
+	return S.later.back().stream;
 }
 
 } // namespace
@@ -388,6 +486,7 @@ Guard::Guard() { g_mutex.lock(); }
 Guard::~Guard() { g_mutex.unlock(); }
 
 bool IsInitialized() { return S.ok; }
+bool Lazy() { return S.lazy; }
 SDL_GPUDevice* Device() { return S.device; }
 Stats& GetStats() { return S.stats; }
 static Immortal<std::mutex> g_present_mutexStorage; // immortal, see immortal.h
@@ -530,6 +629,8 @@ void DestroyTexture(SDL_GPUTexture* tex)
 	Guard g;
 	if (!tex || !S.ok)
 		return;
+	S.screens.erase(tex);
+	std::erase_if(S.later, [&](auto& later) { return later.target == tex; });
 	// Recorded commands may still name it: release after the next flush.
 	S.retire.push_back(tex);
 }
@@ -539,6 +640,7 @@ void CmdUpload(SDL_GPUTexture* tex, int x, int y, int w, int h, const uint8_t* r
 	Guard g;
 	if (!tex || w <= 0 || h <= 0)
 		return;
+	Perform(tex);
 	Cmd c;
 	c.type = Cmd::UPLOAD;
 	c.target = tex;
@@ -574,7 +676,7 @@ void CmdClear(SDL_GPUTexture* target, SDL_GPUTexture* depth, bool clear_color, c
 	if (clear_color)
 		memcpy(c.color, color, sizeof(c.color));
 	c.z = z;
-	S.cmds.push_back(c);
+	Into(target).cmds.push_back(c);
 }
 
 void CmdDraw(const DrawDesc& d, const Vertex* vertices, uint32_t vertex_count, const uint32_t* indices,
@@ -583,27 +685,31 @@ void CmdDraw(const DrawDesc& d, const Vertex* vertices, uint32_t vertex_count, c
 	Guard g;
 	if (!S.ok || !d.target || vertex_count == 0)
 		return;
+	for (auto* tex : d.tex)
+		if (tex != d.target)
+			Perform(tex);
+	auto& s = Into(d.target);
 	Cmd c;
 	c.type = Cmd::DRAW;
 	c.target = d.target;
 	c.depth = d.depth;
 	c.pipe = d.pipe;
 	c.pipe.has_depth = d.depth != nullptr;
-	c.vtx_base = (int32_t)S.verts.size();
-	S.verts.insert(S.verts.end(), vertices, vertices + vertex_count);
+	c.vtx_base = (int32_t)s.verts.size();
+	s.verts.insert(s.verts.end(), vertices, vertices + vertex_count);
 	if (indices)
 	{
 		c.indexed = true;
-		c.idx_first = (uint32_t)S.idx.size();
+		c.idx_first = (uint32_t)s.idx.size();
 		c.count = index_count;
-		S.idx.insert(S.idx.end(), indices, indices + index_count);
+		s.idx.insert(s.idx.end(), indices, indices + index_count);
 	}
 	else
 	{
 		c.count = vertex_count;
 	}
-	S.uniforms.push_back(*d.uniforms);
-	c.uni_idx = (uint32_t)S.uniforms.size() - 1;
+	s.uniforms.push_back(*d.uniforms);
+	c.uni_idx = (uint32_t)s.uniforms.size() - 1;
 	for (int i = 0; i < 2; i++)
 	{
 		c.tex[i] = d.tex[i];
@@ -611,10 +717,13 @@ void CmdDraw(const DrawDesc& d, const Vertex* vertices, uint32_t vertex_count, c
 	}
 	c.vp = d.viewport;
 	memcpy(c.scissor, d.scissor, sizeof(c.scissor));
-	S.cmds.push_back(c);
+	s.cmds.push_back(c);
 	S.stats.draws++;
-	if (S.verts.size() > 8u * 1000 * 1000)
+	if (s.verts.size() > 8u * 1000 * 1000)
+	{
+		Perform(d.target);
 		Flush(false);
+	}
 }
 
 void SaveNextPresent(const char* path)
@@ -647,6 +756,34 @@ void SavePresented(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src
 	SDL_DestroySurface(out);
 	SDL_DestroySurface(full);
 }
+
+void WindowSize(int* w, int* h)
+{
+	SDL_GetWindowSize(S.window, w, h);
+	if (*w <= 0 || *h <= 0)
+	{
+		*w = 800;
+		*h = 600;
+	}
+}
+
+// Where the picture of a present goes in a target of that size.
+void Letterbox(Cmd& present, Uint32 swap_w, Uint32 swap_h)
+{
+	if (present.sw <= 0 || present.sh <= 0)
+		return;
+	float scale = std::min((float)swap_w / present.sw, (float)swap_h / present.sh);
+	float dw = present.sw * scale, dh = present.sh * scale;
+	float dx = ((float)swap_w - dw) * 0.5f, dy = ((float)swap_h - dh) * 0.5f;
+	int win_w = 0, win_h = 0;
+	SDL_GetWindowSize(S.window, &win_w, &win_h);
+	std::lock_guard<std::mutex> lock(g_present_mutex);
+	S.last_present = {dx, dy, dw, dh, present.sw, present.sh, win_w, win_h, (int)swap_w, (int)swap_h};
+	present.x = (int)dx;
+	present.y = (int)dy;
+	present.w = (int)dw;
+	present.h = (int)dh;
+}
 } // namespace
 
 void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y, int src_w, int src_h)
@@ -663,13 +800,28 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 	c.sy = src_y;
 	c.sw = src_w;
 	c.sh = src_h;
+#ifdef BW1_UNREAL_BRIDGE
+	if (bridge::Launched())
+	{
+		// There is no window to show it in.
+		int ww = 0, wh = 0;
+		WindowSize(&ww, &wh);
+		Letterbox(c, ww, wh);
+		Flush(false);
+		S.stats.presents++;
+		LogStats();
+		S.screens.insert(tex);
+		for (auto& later : S.later)
+			if (later.target == tex)
+				later.presented = true;
+		bridge::Present(tex, tex_w, tex_h, src_x, src_y, src_w, src_h);
+		S.lazy = !bridge::Watched();
+		return;
+	}
+#endif
 	S.cmds.push_back(c);
 	Flush(false);
 	S.stats.presents++;
-#ifdef BW1_UNREAL_BRIDGE
-	if (bridge::Launched())
-		bridge::Present(tex, tex_w, tex_h, src_x, src_y, src_w, src_h);
-#endif
 	auto* replay = FrameReplay::Get();
 	if (replay)
 		S.shot_path = replay->CapturePath();
@@ -801,12 +953,7 @@ void Flush(bool wait)
 		{
 			// No swapchain: present into an offscreen texture the size the window would have.
 			int ww = 0, wh = 0;
-			SDL_GetWindowSize(S.window, &ww, &wh);
-			if (ww <= 0 || wh <= 0)
-			{
-				ww = 800;
-				wh = 600;
-			}
+			WindowSize(&ww, &wh);
 			if (!S.offscreen || S.offscreen_w != ww || S.offscreen_h != wh)
 			{
 				if (S.offscreen)
@@ -827,13 +974,8 @@ void Flush(bool wait)
 		}
 		if (swap && present.sw > 0 && present.sh > 0)
 		{
-			float scale = std::min((float)swap_w / present.sw, (float)swap_h / present.sh);
-			float dw = present.sw * scale, dh = present.sh * scale;
-			float dx = ((float)swap_w - dw) * 0.5f, dy = ((float)swap_h - dh) * 0.5f;
-			int win_w = 0, win_h = 0;
-			SDL_GetWindowSize(S.window, &win_w, &win_h);
-			std::lock_guard<std::mutex> lock(g_present_mutex);
-			S.last_present = {dx, dy, dw, dh, present.sw, present.sh, win_w, win_h, (int)swap_w, (int)swap_h};
+			Letterbox(present, swap_w, swap_h);
+			auto [dx, dy, dw, dh] = std::array{S.last_present.x, S.last_present.y, S.last_present.w, S.last_present.h};
 			// Quad in the letterboxed viewport; the shader's rt is the viewport size.
 			float u0 = (float)present.sx / present.tex_w, u1 = (float)(present.sx + present.sw) / present.tex_w;
 			float v0 = (float)present.sy / present.tex_h, v1 = (float)(present.sy + present.sh) / present.tex_h;
@@ -875,10 +1017,6 @@ void Flush(bool wait)
 			u.stages[1].ops[0] = 1;
 			present_uni = (uint32_t)S.uniforms.size();
 			S.uniforms.push_back(u);
-			present.x = (int)dx;
-			present.y = (int)dy;
-			present.w = (int)dw;
-			present.h = (int)dh;
 		}
 	}
 
@@ -1095,18 +1233,8 @@ void Flush(bool wait)
 	S.uniforms.clear();
 	FreeRetired();
 
-	if (S.log && has_present)
-	{
-		Uint64 now = SDL_GetTicks();
-		if (now - S.last_log > 1000)
-		{
-			S.last_log = now;
-			Log("draws %u uploads %u (%u KB) readbacks %u flushes %u presents %u pipelines %u", S.stats.draws,
-			    S.stats.uploads, S.stats.upload_bytes >> 10, S.stats.readbacks, S.stats.flushes, S.stats.presents,
-			    S.stats.pipelines);
-			S.stats = {};
-		}
-	}
+	if (has_present)
+		LogStats();
 }
 
 bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out)
@@ -1126,6 +1254,7 @@ PendingDownload* DownloadBegin(SDL_GPUTexture* tex, int w, int h)
 	Guard g;
 	if (!S.ok || !tex)
 		return nullptr;
+	Perform(tex);
 	Flush(false);
 	S.stats.readbacks++;
 	SDL_GPUTransferBufferCreateInfo ti = {};

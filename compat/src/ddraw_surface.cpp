@@ -687,8 +687,18 @@ HRESULT Surface::LockZ(LPRECT rect, LPDDSURFACEDESC2 desc, DWORD flags)
 			ConvertDepth(static_cast<const float*>(data), s->mem, s->pitch, s->w, s->h, s->fmt.bpp / 8, max);
 			s->z_valid = true;
 		};
-		if (!depth_tex)
+		// Without drawing nothing but the land is in front of the sun.
+		if (!gpu::Lazy() && z_unseen)
+			z_unseen = z_valid = false;
+		if (!depth_tex || gpu::Lazy())
 		{
+			if (gpu::Lazy() && !z_unseen)
+			{
+				gpu::DownloadCancel(z_pending);
+				z_pending = nullptr;
+				z_unseen = true;
+				z_valid = false;
+			}
 			if (!z_valid)
 			{
 				uint32_t max = fmt.bpp == 16 ? 0xffffu : fmt.zbits >= 32 ? 0xffffffffu : (1u << fmt.zbits) - 1;

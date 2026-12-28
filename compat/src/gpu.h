@@ -111,6 +111,9 @@ void CmdPresent(SDL_GPUTexture* tex, int tex_w, int tex_h, int src_x, int src_y,
 
 // Executes the command list. If `wait` the call returns after the GPU finished.
 void Flush(bool wait);
+// Whether nobody is going to see this frame, so that the drawing into the presented textures waits until
+// something reads them. No depth is drawn meanwhile either.
+bool Lazy();
 // Flushes, then copies the RGBA8 contents of `tex` into `out` (w*h*4).
 bool Download(SDL_GPUTexture* tex, int w, int h, uint8_t* out);
 // As Download, but hands the mapped GPU memory (w*h*4 bytes) to `consume` instead of copying it.
@@ -150,7 +153,8 @@ void WindowToGameScale(float* sx, float* sy);
 // Per-process statistics, logged once a second when BW1_GFX_LOG is set.
 struct Stats
 {
-	uint32_t draws = 0, uploads = 0, upload_bytes = 0, readbacks = 0, flushes = 0, presents = 0, pipelines = 0;
+	uint32_t draws = 0, uploads = 0, upload_bytes = 0, readbacks = 0, flushes = 0, presents = 0, pipelines = 0,
+	         performed = 0;
 };
 Stats& GetStats();
 
