@@ -27,6 +27,7 @@ enum StepFlags : uint32_t
 {
 	kStepPicture = 1, // Draw the game's own picture as well, and send it.
 	kStepQuit = 2,    // Close the game. There is no reply.
+	kStepGestures = 4, // Append what the Gesture records are for.
 };
 
 struct Step
@@ -57,7 +58,7 @@ struct Event
 enum EntityFlags : uint32_t
 {
 	kEntityMorph = 1,  // Draped over the land.
-	kEntityColour = 2, // Drawn in `colour`.
+	kEntityColour = 2, // Drawn in `colour`, and see-through by its alpha.
 	kEntityPosed = 4,  // Drawn by its Bones: only in the frames that have some for it.
 };
 
@@ -133,6 +134,23 @@ struct Glow
 	float at[3];
 };
 
+// A gesture that the player can make now. The game shows them in the bottom right corner while no
+// text is on the screen: the shape, a dot that runs along it, and above it what it is for. The places
+// and sizes are in pixels of the game's picture.
+struct Gesture
+{
+	uint32_t type;       // GESTURE_TYPE. The shape is cell type % 16, four in a row, of
+	                     // data\textures\S_Gesture<type / 16>.raw, blended by its alpha.
+	int32_t  leash;      // The LEASH_TYPE (1 to 3) whose collar turns above it, or -1.
+	int32_t  spell;      // Else the SPELL_SEED_TYPE of the seed there, or -1.
+	uint32_t colour;     // ARGB of the shape: the player's, faded with all the gestures.
+	float    shape[3];   // Its centre and half its width.
+	float    dots[2][4]; // Of up to two: the centre, half the width and the brightness, 0 for none.
+	                     // Added to the picture, white: frame 40, eight in a row, of
+	                     // data\textures\S_SpriteSheet2.raw.
+	float    above[3];   // The centre of the collar or seed, and the pixels for a unit of its mesh.
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -142,6 +160,7 @@ enum PresentFlags : uint32_t
 	// there is a film, a menu, a dialog, a room of the temple or a fade. Set with or without
 	// kStepPicture. Not for subtitles, prompts, the cinematic bars or the hand.
 	kPresentPictureOnly = 8,
+	kPresentGestures = 16, // Gesture records follow, because of kStepGestures.
 };
 
 struct Present
@@ -171,12 +190,13 @@ struct Present
 
 // Payload order: Alias[], Entity[], uint32_t removed ids[], Bones[], Mist[], Line[],
 // Prompt[], Ring[], Glow[], and with kPresentPicture width * height * 4 bytes of RGBA8,
-// from the top down.
+// from the top down. With kPresentGestures a uint32_t count and as many Gesture come last.
 
 #pragma pack(pop)
 
 static_assert(sizeof(Step) == 24 && sizeof(Event) == 20 && sizeof(Entity) == 84);
 static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
 static_assert(sizeof(Line) == 520 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
+static_assert(sizeof(Gesture) == 72);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

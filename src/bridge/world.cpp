@@ -7,13 +7,16 @@
 #include <cstdio>
 #include <cstring>
 
+#include "Black/AnimatedGesture.h"
 #include "Black/ControlHand.h"
+#include "Black/DisplayGesture.h"
 #include "Black/Game.h"
 #include "Black/HelpSystem.h"
 #include "Black/HelpText.h"
 #include "Black/LandAlignement.h"
 #include "Black/Landscape.h"
 #include "Black/Mist.h"
+#include "Black/PSysGesture.h"
 #include "Black/alexmfc.h"
 #include "Black/camerahelp.h"
 #include "Lionhead/LH3DLib/development/InfluenceCircle.h"
@@ -144,6 +147,52 @@ void Hud(Packet& p, GGame& game)
 		}
 }
 
+// What DisplayGesture::Draw shows.
+void Gestures(Packet& p)
+{
+	float fade = DisplayGestures::Fade * 255;
+	if (fade < 1)
+		return;
+	float width = LHSys.screen.width;
+	// The game draws them ten metres in front of the camera.
+	float metre = width * .5f / tanf(LH3DTech::g_camera.fov * .5f) / 10;
+	auto& all = DisplayGestures::Gestures;
+	for (int i = 0; i < all.Size; i++)
+	{
+		auto& g = *all.Data[i];
+		if (!g.Gesture || g.Gesture->Points.Size == 0)
+			continue;
+		auto x = [&](float at) { return g.TopLeft.x + (g.BottomRight.x - g.TopLeft.x) * at; };
+		auto y = [&](float at) { return g.TopLeft.y + (g.BottomRight.y - g.TopLeft.y) * at; };
+		wire::Gesture out{};
+		out.type = g.Type;
+		out.leash = g.Leash;
+		out.spell = g.Leash != LEASH_TYPE_NONE ? -1 : g.SpellSeed;
+		for (int shift = 0; shift < 32; shift += 8)
+			out.colour |= (((g.Colour >> shift & 255) * (uint32_t)fade) >> 8) << shift;
+		out.shape[0] = x(.5f);
+		out.shape[1] = y(.5f);
+		out.shape[2] = .2f * metre;
+		float phases[] = {g.Phase, g.Phase - .9f}; // A new dot starts before the last is gone.
+		for (int dot = 0; dot < 2; dot++)
+		{
+			float phase = phases[dot], middle = phase * 2 - 1;
+			if (phase < 0)
+				continue;
+			LHPoint at;
+			g.Gesture->GetPointAtFrac(phase, &at);
+			out.dots[dot][0] = x(at.x);
+			out.dots[dot][1] = y(at.z);
+			out.dots[dot][2] = .1f * metre;
+			out.dots[dot][3] = (1 - middle * middle) * DisplayGestures::Fade * (g.DotColour >> 24) / 255.f;
+		}
+		out.above[0] = x(.5f);
+		out.above[1] = y(-.5f);
+		out.above[2] = (g.Leash != LEASH_TYPE_NONE ? .15f : .12f) * metre;
+		p.gestures.push_back(out);
+	}
+}
+
 // Whether the player has to see the game's own picture, because the renderer has nothing for what is
 // on it.
 bool PictureOnly(GGame& game)
@@ -192,6 +241,7 @@ void Snapshot(Packet& p)
 	Tint(h.sky_tint, LH3DSky::topcol, 0xbfd3c5);
 	Tint(h.light_tint, LH3DSky::lightcols[0], 0xfcf5e4);
 	Hud(p, *game);
+	Gestures(p);
 	FOREACH_LH_LIST_HEAD(Mist, m, game->GameLists.mist)
 	{
 		if (p.mists.size() >= 1024)

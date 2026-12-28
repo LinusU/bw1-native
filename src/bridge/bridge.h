@@ -20,6 +20,7 @@ struct Packet
 	std::vector<wire::Prompt> prompts;
 	std::vector<wire::Ring>   rings;
 	std::vector<wire::Glow>   glows;
+	std::vector<wire::Gesture> gestures;
 };
 
 // Whether the other end is still there.

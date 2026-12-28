@@ -343,6 +343,7 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	p.prompts.clear();
 	p.rings.clear();
 	p.glows.clear();
+	p.gestures.clear();
 	s.pixels.clear();
 	auto& head = p.header;
 	head = {};
@@ -372,9 +373,15 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	head.glow_count = p.glows.size();
 	if (s.step.flags & wire::kStepPicture)
 		s.Picture(texture, w, h, x, y, width, height);
+	uint32_t gestures = p.gestures.size();
+	bool     wanted = s.step.flags & wire::kStepGestures;
+	if (wanted)
+		head.flags |= wire::kPresentGestures;
+	else
+		p.gestures.clear();
 	iovec parts[] = {{&head, sizeof(head)}, Part(p.aliases), Part(p.entities), Part(p.removed), Part(p.bones),
 	                 Part(p.mists),         Part(p.lines),   Part(p.prompts),  Part(p.rings),   Part(p.glows),
-	                 Part(s.pixels)};
+	                 Part(s.pixels),        {&gestures, wanted ? sizeof(gestures) : 0},    Part(p.gestures)};
 	if (!s.Send(parts, std::size(parts)))
 		return s.Stop();
 	s.Next();
