@@ -1,13 +1,14 @@
 # bw1-native
 
 Native source port of Black & White (BW1W120) built from the reconstructed sources in
-`external/bw1-decomp` (submodule; LinusU/bw1-decomp, branch `native`, rebased onto openblack/bw1-decomp).
+`external/bw1-decomp` (submodule; LinusU/bw1-decomp, branch `native-v2`, rebased onto its `equivalent-units`,
+which is rebased onto openblack/bw1-decomp).
 
 ## Layout
 
-- `external/bw1-decomp/` — the decompilation. Game logic lives there. Only the `native` branch of the
-  fork is modified, and only for (a) functionally-correct, non-matching implementations of missing
-  game code and (b) minimal portability fixes guarded by `#ifdef BW1_NATIVE` where an upstream file
+- `external/bw1-decomp/` — the decompilation. Game logic lives there. Only two branches of the fork are
+  modified: `equivalent-units` for functionally-correct, non-matching implementations of missing game
+  code, `native-v2` for minimal portability fixes guarded by `#ifdef BW1_NATIVE` where an upstream file
   cannot compile natively. Prefer fixing things on this side (compat headers, prelude) over touching
   upstream files.
 - `compat/include/` — source-compatible replacements for Win32/CRT/DirectX headers. Types keep Win32
