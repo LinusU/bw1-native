@@ -34,11 +34,13 @@ ENTITY = struct.Struct("<IiIIII12f2fI")
 BONES = struct.Struct("<IiIII")
 GESTURE = struct.Struct("<IiiI14f")
 TRICON = struct.Struct("<2I4fI")
+STRAND = struct.Struct("<I4fI")
+POINT = struct.Struct("<3fI")
 SHAPE = struct.Struct("<I3fI")
 SKIN = struct.Struct("<3I")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
-STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES = 1, 2, 4, 8, 16
-PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES = 1, 2, 4, 8, 16, 32, 64
+STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS = 1, 2, 4, 8, 16, 32
+PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES, STRANDS = 1, 2, 4, 8, 16, 32, 64, 128
 MORPH, COLOUR, POSED = 1, 2, 4
 HAND, ADVISOR = 0xB0000000, 0xC0000000
 RIGID = 0.002  # How far an eye may move in the head, in metres.
@@ -150,6 +152,15 @@ class Frame:
                     changed[id] = width, height, payload[at:at + width * height * 4]
                     at += width * height * 4
                 self.shapes.append((*shape, changed))
+        self.strands = []
+        if self.flags & STRANDS:
+            count, = struct.unpack_from("<I", payload, at)
+            at += 4
+            for _ in range(count):
+                *strand, points = STRAND.unpack_from(payload, at)
+                at += STRAND.size
+                self.strands.append((*strand, list(POINT.iter_unpack(payload[at:at + points * POINT.size]))))
+                at += points * POINT.size
         assert len(payload) == at, "payload size"
 
 
@@ -184,7 +195,7 @@ class Game:
 
     def step(self, dt, flags=0, events=()):
         start = time.perf_counter()
-        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES
+        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES | STEP_STRANDS
         packed = STEP.pack(STEP_MAGIC, flags, len(events), 0, dt) + b"".join(EVENT.pack(*e) for e in events)
         self.socket.sendall(packed)
         if flags & STEP_QUIT:
@@ -218,6 +229,12 @@ class Game:
                     head = self.read(SKIN.size)
                     _, width, height = SKIN.unpack(head)
                     payload += head + self.read(width * height * 4)
+        if struct.unpack_from("<I", header, 4)[0] & STRANDS:
+            count = self.read(4)
+            payload += count
+            for _ in range(struct.unpack("<I", count)[0]):
+                head = self.read(STRAND.size)
+                payload += head + self.read(STRAND.unpack(head)[5] * POINT.size)
         return Frame(header, bytes(payload), time.perf_counter() - start)
 
 

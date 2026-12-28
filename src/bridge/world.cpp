@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 
 #include "Black/AnimatedGesture.h"
 #include "Black/ControlHand.h"
@@ -23,11 +24,13 @@
 #include "Lionhead/LH3DLib/development/InfluenceCircle.h"
 #include "Lionhead/LH3DLib/development/LH3DDivers.h"
 #include "Lionhead/LH3DLib/development/LH3DFade.h"
+#include "Lionhead/LH3DLib/development/LH3DHair.h"
 #include "Lionhead/LH3DLib/development/LH3DMesh.h"
 #include "Lionhead/LH3DLib/development/LH3DMist.h"
 #include "Lionhead/LH3DLib/development/LH3DSky.h"
 #include "Lionhead/LH3DLib/development/LH3DSprite.h"
 #include "Lionhead/LH3DLib/development/LH3DTech.h"
+#include "Lionhead/LH3DLib/development/Leash.h"
 
 namespace bw1::bridge
 {
@@ -197,8 +200,16 @@ void Gestures(Packet& p)
 	}
 }
 
-// What Symbol() has got since the last frame.
+// What Symbol(), Hair() and Rope() have got since the last frame.
 std::vector<wire::Tricon> symbols;
+std::vector<uint8_t>      strands;
+uint32_t                  strand_count;
+
+template <class T> void Put(std::vector<uint8_t>& out, const T& value)
+{
+	auto* bytes = reinterpret_cast<const uint8_t*>(&value);
+	out.insert(out.end(), bytes, bytes + sizeof(value));
+}
 
 // Whether the player has to see the game's own picture, because the renderer has nothing for what is
 // on it.
@@ -243,6 +254,31 @@ void Symbol(const LH3DSprite& sprite)
 	symbols.push_back(out);
 }
 
+void Hair(const LH3DHair& hair, unsigned long colour, float half_width)
+{
+	// The creature in its room in the temple is not on the land.
+	if (!GGame::g_game || GGame::g_game->ViewMode != GAME_VIEW_MODE_WORLD)
+		return;
+	uint32_t points = hair.Group->NumSegments;
+	Put(strands, wire::Strand{0, half_width, 0, .25f, 0, points});
+	for (uint32_t i = 0; i < points; i++)
+		Put(strands, wire::StrandPoint{{hair.Points[i].x, hair.Points[i].y, hair.Points[i].z}, (uint32_t)colour});
+	strand_count++;
+}
+
+void Rope(Leash& rope)
+{
+	// The numbers are those of Leash::Draw(). The ends are where it is held, and see-through.
+	Put(strands, wire::Strand{1, rope.Radius, rope.TextureV1, rope.TextureV0, rope.TextureScale * .25f / 5,
+	                          LEASH_NODE_COUNT + 2});
+	for (int i = -1; i <= LEASH_NODE_COUNT; i++)
+	{
+		auto at = rope.GetNodePoint(i);
+		Put(strands, wire::StrandPoint{{at.x, at.y, at.z}, (uint32_t)rope.GetNodeColour(i).GetColor()});
+	}
+	strand_count++;
+}
+
 bool Leave()
 {
 	static uint32_t looped = 0;
@@ -268,6 +304,9 @@ void Snapshot(Packet& p)
 	auto* game = GGame::g_game;
 	p.tricons.swap(symbols);
 	symbols.clear();
+	p.strands.swap(strands);
+	strands.clear();
+	p.strand_count = std::exchange(strand_count, 0);
 	if (!game || !LH3DMesh::g_pack || !GLandscape::Filename[0])
 	{
 		h.flags |= wire::kPresentPictureOnly;

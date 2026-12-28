@@ -380,6 +380,8 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	p.tricons.clear();
 	p.shapes.clear();
 	p.shape_count = 0;
+	p.strands.clear();
+	p.strand_count = 0;
 	p.asked = s.step.flags;
 	s.pixels.clear();
 	auto& head = p.header;
@@ -423,10 +425,11 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	auto     gestureCount = last(wire::kStepGestures, wire::kPresentGestures, p.gestures, gestures);
 	auto     triconCount = last(wire::kStepTricons, wire::kPresentTricons, p.tricons, tricons);
 	auto     shapeCount = last(wire::kStepShapes, wire::kPresentShapes, p.shapes, p.shape_count);
+	auto     strandCount = last(wire::kStepStrands, wire::kPresentStrands, p.strands, p.strand_count);
 	iovec parts[] = {{&head, sizeof(head)}, Part(p.aliases), Part(p.entities), Part(p.removed), Part(p.bones),
 	                 Part(p.mists),         Part(p.lines),   Part(p.prompts),  Part(p.rings),   Part(p.glows),
 	                 Part(s.pixels),        gestureCount,    Part(p.gestures), triconCount,     Part(p.tricons),
-	                 shapeCount,            Part(p.shapes)};
+	                 shapeCount,            Part(p.shapes),  strandCount,      Part(p.strands)};
 	if (!s.Send(parts, std::size(parts)))
 		return s.Stop();
 	s.Next();

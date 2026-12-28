@@ -30,6 +30,7 @@ enum StepFlags : uint32_t
 	kStepGestures = 4, // Append what the Gesture records are for.
 	kStepTricons = 8,  // Append the Tricon records.
 	kStepShapes = 16,  // Append the Shape records.
+	kStepStrands = 32, // Append the Strand records.
 };
 
 struct Step
@@ -183,6 +184,21 @@ struct Skin
 	uint32_t width, height; // Followed by width * height * 4 bytes of RGBA8, from the top down.
 };
 
+// A strip turned to the camera: a hair of a creature, or the rope of its leash.
+struct Strand
+{
+	uint32_t texture;     // 0: data\c_ape_hair.raw, cut out at alpha 50; 1: data\textures\leash.raw.
+	float    half_width;  // In metres.
+	float    v0, v1;      // Across it.
+	float    u_per_metre; // Along it, or 0 for 0 to 1 over the whole of it.
+	uint32_t point_count; // Followed by as many StrandPoint.
+};
+struct StrandPoint
+{
+	float    position[3]; // In the world.
+	uint32_t colour;      // ARGB
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -195,6 +211,7 @@ enum PresentFlags : uint32_t
 	kPresentGestures = 16, // Gesture records follow, because of kStepGestures.
 	kPresentTricons = 32,  // Tricon records follow, because of kStepTricons.
 	kPresentShapes = 64,   // Shape records follow, because of kStepShapes.
+	kPresentStrands = 128, // Strand records follow, because of kStepStrands.
 };
 
 struct Present
@@ -225,8 +242,8 @@ struct Present
 // Payload order: Alias[], Entity[], uint32_t removed ids[], Bones[], Mist[], Line[],
 // Prompt[], Ring[], Glow[], and with kPresentPicture width * height * 4 bytes of RGBA8,
 // from the top down. Then with kPresentGestures a uint32_t count and as many Gesture, and
-// with kPresentTricons a uint32_t count and as many Tricon, and with kPresentShapes a
-// uint32_t count and as many Shape.
+// with kPresentTricons a uint32_t count and as many Tricon, with kPresentShapes a
+// uint32_t count and as many Shape, and with kPresentStrands a uint32_t count and as many Strand.
 
 #pragma pack(pop)
 
@@ -235,5 +252,6 @@ static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
 static_assert(sizeof(Line) == 520 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
 static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
+static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

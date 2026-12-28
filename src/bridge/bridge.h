@@ -24,6 +24,8 @@ struct Packet
 	std::vector<wire::Tricon> tricons;
 	std::vector<uint8_t>      shapes;
 	uint32_t                  shape_count;
+	std::vector<uint8_t>      strands;
+	uint32_t                  strand_count;
 	uint32_t                  asked; // The StepFlags of the step that this frame answers.
 };
 

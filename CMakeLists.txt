@@ -133,6 +133,11 @@ if(BW1_UNREAL_BRIDGE)
   bw1_hook(Black/PCMain extra.h "screenWidth &= ~1;" "bw1::bridge::Screen(screenWidth, screenHeight); \\0")
   bw1_hook(Black/ScriptHighlight extra.h "(Beam)${add}" "${extra}")
   bw1_hook(Black/ShowNeeds extra.h "(object)${add}" "${extra}")
+  bw1_hook(Lionhead/LH3DLib/development/Leash extra.h
+    "void Leash::Draw[(][)]\n{" "\\0\nbw1::bridge::Rope(*this);")
+  bw1_hook(Lionhead/LH3DLib/development/LH3DHair extra.h
+    "colour.Set[(]LH3D_COLOR_OPAQUE, red, green, blue[)]"
+    "\\0, bw1::bridge::Hair(*this, colour.GetColor(), thickness)")
   if(BW1_BRIDGE_CHECK)
     # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
     # the Z sorter.
