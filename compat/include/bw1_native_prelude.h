@@ -66,6 +66,48 @@ inline void operator delete[](void* p, const char*, uint32_t) noexcept { ::opera
 #include <vector>
 #define char16_t wchar_t
 
+/* The library's own wide strings count and compare with the C library's functions, which take wchar_t
+ * for 32 bits, and so they lose half of a text. */
+struct bw1_wide_traits : std::char_traits<wchar_t>
+{
+	static size_t length(const wchar_t* text)
+	{
+		size_t count = 0;
+		while (text[count] != 0)
+		{
+			++count;
+		}
+		return count;
+	}
+	static int compare(const wchar_t* a, const wchar_t* b, size_t count)
+	{
+		for (; count != 0; --count, ++a, ++b)
+		{
+			if (*a != *b)
+			{
+				return *a < *b ? -1 : 1;
+			}
+		}
+		return 0;
+	}
+	static const wchar_t* find(const wchar_t* text, size_t count, const wchar_t& c)
+	{
+		for (; count != 0; --count, ++text)
+		{
+			if (*text == c)
+			{
+				return text;
+			}
+		}
+		return NULL;
+	}
+};
+namespace std
+{
+typedef basic_string<wchar_t, bw1_wide_traits> bw1_wstring;
+} // namespace std
+#define wstring bw1_wstring
+
 /* MSVC 6's <algorithm> implements std::min/max as std::_cpp_min/_cpp_max. */
 namespace std
 {
