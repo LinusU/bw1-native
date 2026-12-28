@@ -1105,12 +1105,16 @@ BOOL WINAPI GetCursorPos(LPPOINT lpPoint)
 
 BOOL WINAPI SetCursorPos(int X, int Y)
 {
-#ifdef BW1_UNREAL_BRIDGE
-	if (bw1::bridge::Active())
-		bw1::bridge::CursorSet();
-#endif
 	Input().mouseX = X;
 	Input().mouseY = Y;
+#ifdef BW1_UNREAL_BRIDGE
+	if (bw1::bridge::Active())
+	{
+		bw1::bridge::CursorSet();
+		if (Window* window = MainWindow())
+			Post(ToHandle(window), WM_MOUSEMOVE, ButtonFlags(), PointParam(X, Y));
+	}
+#endif
 	// Even a hidden SDL window can warp the desktop pointer. Keep the
 	// virtual cursor above, but never perform or queue a host warp.
 	if (bw1::Headless())
