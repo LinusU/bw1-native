@@ -52,6 +52,8 @@ bool Watched();
 void Snapshot(Packet& packet);
 // Takes what the game has written on the screen since the last frame.
 void Overlay(Packet& packet);
+// The camera that the last frame was drawn from.
+void DrawnCamera(float* eye, float* focus);
 // Ends a cutscene that keeps the game from closing. Returns whether the game waits for something
 // else, which a key ends.
 bool Leave();

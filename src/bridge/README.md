@@ -20,6 +20,7 @@ renames them needs changes here. The option is off by default.
 | `bridge.cpp` | The connection, the clock, the input, closing. |
 | `scene.cpp` | The objects of the land, poses, creatures. |
 | `world.cpp` | The camera, the light, symbols, rings, hair and ropes. |
+| `camera.cpp` | Where the camera of a frame comes from. |
 | `overlay.cpp` | What is written on the screen. |
 | `extra.h` | What the build's copies of game sources call, see `bw1_hook` in CMakeLists.txt. |
 | `check.cpp` | Compares what is sent with what is drawn, only with `BW1_BRIDGE_CHECK`. |

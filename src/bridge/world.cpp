@@ -244,8 +244,7 @@ void Snapshot(Packet& p)
 	Scene(p, *game);
 	snprintf(h.land, sizeof(h.land), "%s", GLandscape::Filename);
 	auto& cam = LH3DTech::g_camera;
-	Point(h.eye, cam.pos);
-	Point(h.focus, cam.foc);
+	DrawnCamera(h.eye, h.focus);
 	h.fov = cam.fov;
 	h.near_plane = LH3DTech::GetNearClipping();
 	h.hour = GLandAlignement::VisualTime;

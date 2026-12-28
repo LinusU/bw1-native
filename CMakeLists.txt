@@ -127,6 +127,8 @@ if(BW1_UNREAL_BRIDGE)
     "(BeamObject)${add}" "${extra}" "(leash->collar)${add}" "${extra}" "(entrance->lanterns.[01].)${add}" "${extra}")
   bw1_hook(Black/DrawingObject extra.h
     "(ScaffoldPreview)${add}" "${extra}" "SetupThing::Draw(TextA|Box|BevBox)[(]" "bw1::bridge::Draw\\1(")
+  bw1_hook(Black/Interface extra.h
+    "void GInterface::ProcessFrameUpdates[(][)]\n{" "\\0\nbw1::bridge::Drawn();")
   bw1_hook(Black/JCMisc extra.h "(Boat|Cow|GrainPile|Sailor)${add}" "${extra}")
   bw1_hook(Black/LandFeature extra.h "(dinosaur|object|s_worm|s_worm_hole)${add}" "${extra}")
   bw1_hook(Black/PSysMagicSystem extra.h "(GameObject)${add}" "${extra}")
@@ -259,8 +261,8 @@ target_compile_definitions(bw1_compat PRIVATE NOMINMAX)
 target_sources(bw1_fork_native PRIVATE src/replay_state.cpp)
 target_compile_options(bw1_compat PRIVATE -Wall -Wno-unused-function)
 if(BW1_UNREAL_BRIDGE)
-  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/overlay.cpp src/bridge/scene.cpp
-    src/bridge/world.cpp)
+  target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/camera.cpp src/bridge/overlay.cpp
+    src/bridge/scene.cpp src/bridge/world.cpp)
   target_include_directories(bw1_compat PRIVATE compat/src src/bridge)
   target_compile_definitions(bw1_compat PRIVATE BW1_UNREAL_BRIDGE=1)
   if(BW1_BRIDGE_CHECK)
@@ -268,8 +270,8 @@ if(BW1_UNREAL_BRIDGE)
     target_compile_definitions(bw1_compat PRIVATE BW1_BRIDGE_CHECK=1)
   endif()
   # They include the game's headers, which need the min and max macros.
-  set_source_files_properties(src/bridge/check.cpp src/bridge/overlay.cpp src/bridge/scene.cpp src/bridge/world.cpp
-    PROPERTIES COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
+  set_source_files_properties(src/bridge/camera.cpp src/bridge/check.cpp src/bridge/overlay.cpp src/bridge/scene.cpp
+    src/bridge/world.cpp PROPERTIES COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
 endif()
 # Do not let Clang turn the UTF-16 length loop into a call to the host
 # wcslen, which reads UTF-32 on macOS and underallocates game text.

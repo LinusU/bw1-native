@@ -26,6 +26,10 @@ void Screen(unsigned long& width, unsigned long& height);
 // Instead of the game sleeping while a sound that it stops gets quieter. In qmixer.cpp.
 void FadeOut(HQMIXER__* mixer, unsigned long channel, unsigned long milliseconds);
 
+// The camera, in camera.cpp.
+
+// The frame is drawn. What comes next can already move the camera for the one after it.
+void Drawn();
 // What is written on the screen, in overlay.cpp. Places are in pixels of it.
 
 // A word of a subtitle.
