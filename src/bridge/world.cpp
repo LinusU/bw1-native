@@ -135,14 +135,16 @@ void Hud(Packet& p, GGame& game)
 	}
 	float height = h.eye[1];
 	if (height > 100)
-		for (auto* r = InfluenceCircle::g_first; r && p.rings.size() < 4; r = r->Next)
+		for (auto* r = InfluenceCircle::g_first; r; r = r->Next)
 		{
-			if (r->Player < 0 || r->Player >= 4 || !InfluenceCircle::g_b_valid[r->Player] || !(r->Radius > 0))
+			if (r->Dead || r->Player < 0 || r->Player >= INFLUENCE_CIRCLE_PLAYER_COUNT ||
+			    !InfluenceCircle::g_b_valid[r->Player] || !(r->Radius > 0))
 				continue;
 			wire::Ring ring{};
 			Point(ring.centre, r->Pos);
 			ring.radius = r->Radius;
-			ring.color = 0xff4646 | (uint32_t(height >= 200 ? 255 : (height - 100) * 1.2f) << 24);
+			ring.color = (InfluenceCircle::g_players_color[r->Player].GetColor() & 0xffffff) |
+			             (uint32_t(height >= 200 ? 255 : (height - 100) * 1.2f) << 24);
 			p.rings.push_back(ring);
 		}
 }
