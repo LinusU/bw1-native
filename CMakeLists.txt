@@ -176,7 +176,9 @@ if(BW1_UNREAL_BRIDGE)
   target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/world.cpp)
   target_include_directories(bw1_compat PRIVATE compat/src src/bridge)
   target_compile_definitions(bw1_compat PRIVATE BW1_UNREAL_BRIDGE=1)
-  set_source_files_properties(src/bridge/world.cpp PROPERTIES COMPILE_DEFINITIONS "_GOLD;_GOLD_")
+  # It includes the game's headers, which need the min and max macros.
+  set_source_files_properties(src/bridge/world.cpp PROPERTIES
+    COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
 endif()
 # Do not let Clang turn the UTF-16 length loop into a call to the host
 # wcslen, which reads UTF-32 on macOS and underallocates game text.

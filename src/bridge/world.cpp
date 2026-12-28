@@ -562,7 +562,7 @@ void Snapshot(Packet& p, const wire::Step& request)
 		mist.height = g->Flags & 2 ? g->Ratio : 1.f;
 		for (int i = 0; i < 3; i++)
 			mist.color[i] = ((m->Colour >> (16 - 8 * i)) & 255) / 255.f;
-		mist.color[3] = std::min(g->Alpha, 255u) / 255.f;
+		mist.color[3] = (std::min)(g->Alpha, 255u) / 255.f;
 		p.mists.push_back(mist);
 	}
 }
