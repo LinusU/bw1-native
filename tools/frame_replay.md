@@ -173,8 +173,10 @@ A score of zero means identical RGB pixels. The score is the root mean square
 of all RGB channel differences divided by 255. Alpha is ignored. Images of
 different dimensions are flagged without resizing. The command succeeds when
 both games reach the requested limit and every requested pair scores at most
-0.1. A differing pair, missing capture, early exit or error gives a nonzero
-status. A game can exit normally a few frames early. Reaching the limit means
+0.1, with an average difference of at most 0.08 in each square of 16 by 16
+pixels. The second limit finds something small that is missing, which hardly
+changes the score of a whole picture. A differing pair, missing capture, early
+exit or error gives a nonzero status. A game can exit normally a few frames early. Reaching the limit means
 playback was stopped there. Neither outcome proves that gameplay matched
 between checkpoints.
 

@@ -50,6 +50,6 @@ Use any ID above to revisit a specific mechanic. Open the printed `index.html`.
 
 1. **Original control.** Check that every replay timestamp and every sampled RGB image match the live recording exactly. Investigate any mismatch here first.
 2. **Game state.** Both builds should have the same random numbers and game turn as the original in every frame. If they don't, the command prints the first frame that differs. Look for the cause there, since everything after it follows from that difference.
-3. **Pictures.** Inspect the camera, dialogue and game progress. A normalized RGB error of 0.1 or less counts as visually close.
+3. **Pictures.** Inspect the camera, dialogue and game progress. Two pictures count as visually close with a normalized RGB error of 0.1 or less, and of 0.08 or less in the worst square of 16 pixels, which finds small things that are missing.
 
 See the [frame replay guide](frame_replay.md) for setup, denser captures and repeatability checks.

@@ -38,6 +38,10 @@ STATES = ("random seed", "local random seed", "game turn", "rand() seed")
 MIXER_CALLS = (0x1802897B, 0x18028BDD)
 # The mouse thread starts to look where the cursor is (see compat/src/frame_replay.h).
 CURSOR_POLL = 0x007DBD80
+# How much pictures may differ and still be close: all of it, and the worst square of BLOCK pixels in one colour.
+MOST_RMSE = 0.1
+BLOCK = 16
+MOST_BLOCK = 0.08
 # For an x86 game that waits with its presentations and clock reads: fast enough that it is never late.
 HELD_MIPS = 100_000
 
@@ -532,8 +536,12 @@ def compare_pair(out, frame, tested="native"):
     except OSError as exc:
         return dict(frame=frame, status="unreadable", detail=str(exc))
     rmse = (sum(x*x for x in ImageStat.Stat(diff).rms) / 3) ** 0.5 / 255
+    # The mean of a whole picture hides something small that is missing, but not that of a block.
+    blocks = diff.resize([-(-side // BLOCK) for side in diff.size], Image.Resampling.BOX)
+    block = max(high for _, high in blocks.getextrema()) / 255
     diff.save(out / "diff" / paths[0].name)
-    return dict(frame=frame, status="different" if rmse > 0.1 else "close", rmse=rmse)
+    status = "different" if rmse > MOST_RMSE or block > MOST_BLOCK else "close"
+    return dict(frame=frame, status=status, rmse=rmse, block=block)
 
 
 def reference_id(folder, captures, limit, exe=ORIGINAL):
@@ -671,7 +679,7 @@ img{width:100%;display:block}.close{color:#92dab6}th{color:#ffb98c}</style>
         page.write("<table><thead><tr>" + "".join(f"<th>{label}</th>" for label in columns.values()) + "</tr></thead>")
         for row in rows:
             frame = row["frame"]
-            score = f" · RMSE {row['rmse']:.4f}" if "rmse" in row else ""
+            score = f" · RMSE {row['rmse']:.4f} · worst block {row['block']:.4f}" if "rmse" in row else ""
             if live and frame in live["images"]:
                 score += f" · Live vs original replay · {live['images'][frame]}"
             page.write(f'<tr><th colspan="{len(columns)}" class="{row["status"]}">Frame {frame} · {row["status"]}{score}</th></tr><tr>')
