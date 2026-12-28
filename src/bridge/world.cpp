@@ -223,7 +223,7 @@ bool PictureOnly(GGame& game)
 void Symbol(const LH3DSprite& sprite)
 {
 	auto& view = LH3DTech::g_info_transform;
-	// As LH3DSprite::Draw() does it.
+	// As LH3DSprite::Draw() does it. InvHalfTanFovY is the one across, in spite of its name.
 	auto along = [&](int axis)
 	{
 		auto* m = &LH3DTech::g_world_to_camera.GetVectorX().x + axis;
@@ -235,9 +235,9 @@ void Symbol(const LH3DSprite& sprite)
 	wire::Tricon out{};
 	out.frame = sprite.Frame;
 	out.frames_per_row = sprite.FramesPerRow;
-	out.x = (1 + along(0) * view.InvHalfTanFovX / z) * view.HalfRes.x;
-	out.y = (1 - along(1) * view.InvHalfTanFovY / z) * view.HalfRes.y;
-	out.size = 2 * sprite.Size * view.InvHalfTanFovX / z * view.HalfRes.x;
+	out.x = (1 + along(0) * view.InvHalfTanFovY / z) * view.HalfRes.x;
+	out.y = (1 - along(1) * view.InvHalfTanFovX / z) * view.HalfRes.y;
+	out.size = 2 * sprite.Size * view.InvHalfTanFovY / z * view.HalfRes.x;
 	out.angle = sprite.angle;
 	out.colour = LH3DColor(sprite.colour).GetColor();
 	symbols.push_back(out);
