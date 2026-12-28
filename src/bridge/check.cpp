@@ -26,6 +26,7 @@
 #include "Black/Landscape.h"
 #include "Black/Object.h"
 #include "Lionhead/LH3DLib/development/LH3DAnimatedObject.h"
+#include "Lionhead/LH3DLib/development/LH3DComplexObject.h"
 #include "Lionhead/LH3DLib/development/LH3DIsland.h"
 #include "Lionhead/LH3DLib/development/LH3DMesh.h"
 #include "Lionhead/LH3DLib/development/LH3DObject.h"
@@ -50,6 +51,7 @@ struct Drawn
 	LH3DObject* object; // Null when the primitive is of another one.
 	int         mesh;   // In AllMeshes.g3d or -1.
 	LHPoint     at;
+	LHPoint     root; // Of the bones of a complex object.
 	Stack       stack;
 };
 
@@ -255,7 +257,12 @@ void Drew(const LH3DPrimitive* primitive)
 			}
 	d.object = own ? object : nullptr;
 	if (own)
+	{
 		d.at = object->matrix.GetPos();
+		if (object->IsComplex())
+			if (auto* bones = static_cast<LH3DComplexObject*>(object)->BoneMatrices)
+				d.root = bones[0].GetPos();
+	}
 	else
 	{
 		LHMatrix m = *LH3DTech::g_current_matrix;
@@ -300,9 +307,24 @@ void Check(const Packet& p)
 		places.emplace(cell(h.entity.matrix[9], h.entity.matrix[11]), &h);
 	std::unordered_map<Held*, bool> found;
 	std::map<std::string, int>      absent;
+	// The hand and the advisors are only bones.
+	std::vector<std::pair<int, LHPoint>> bones;
+	for (auto* at = p.bones.data(); at < p.bones.data() + p.bones.size();)
+	{
+		wire::Bones head;
+		LHMatrix    root;
+		memcpy(&head, at, sizeof(head));
+		memcpy(&root, at + sizeof(head), sizeof(root));
+		if (head.id >= wire::kHandId)
+			bones.emplace_back(head.mesh, root.GetPos());
+		at += sizeof(head) + head.count * sizeof(LHMatrix);
+	}
 	for (auto& d : drawn)
 	{
 		bool any = false;
+		if (d.object && d.object->IsComplex())
+			for (auto& [mesh, root] : bones)
+				any |= mesh == d.mesh && root.GetDistanceSq(d.root) < .01f;
 		for (int i = 0; i < 9; i++)
 		{
 			auto range = places.equal_range(cell(d.at.x + i % 3 - 1, d.at.z + i / 3 - 1));
