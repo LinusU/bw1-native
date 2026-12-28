@@ -1056,6 +1056,11 @@ void QSWaveMixPump(void)
 	{
 		return;
 	}
+	// The game pumps from a timer's callback, which the original reached a little after the timer was due.
+	if (auto* replay = bw1::FrameReplay::Get())
+	{
+		replay->AwaitMoment(kReadByPlay, bw1::FrameReplay::kTimers);
+	}
 	Refill(mixer);
 	Notify(mixer);
 }

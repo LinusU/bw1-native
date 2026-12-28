@@ -178,12 +178,12 @@ uint64_t FrameReplay::NextMoment(uint32_t moment, Thread thread) const
 	return next == found->second.end() ? 0 : *next;
 }
 
-void FrameReplay::AwaitMoment(uint32_t moment)
+void FrameReplay::AwaitMoment(uint32_t moment, Thread other)
 {
 	if (!pthread_main_np())
 	{
 		const uint64_t busy = 50000000;
-		if (const uint64_t next = NextMoment(moment, kWorker); next != 0 && next - Nanoseconds() < busy)
+		if (const uint64_t next = NextMoment(moment, other); next != 0 && next - Nanoseconds() < busy)
 			ReplayWorkerUntil([next] { return next; });
 		return;
 	}

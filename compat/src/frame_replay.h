@@ -82,8 +82,9 @@ public:
 	uint64_t NextMoment(uint32_t moment, Thread thread) const;
 	// Called where the original did this, which shows how long the calling thread had been busy. The first
 	// thread advances the clock to the recorded time, unless the game itself read the clock or presented
-	// before that. A worker waits for it, unless it is too far off to be the same.
-	void AwaitMoment(uint32_t moment);
+	// before that. Another one, of which the kind has to be given if it is not the game's own, waits for it
+	// unless it is too far off to be the same.
+	void AwaitMoment(uint32_t moment, Thread other = kWorker);
 	unsigned limit, hz;
 	bool doubleClicks;
 	std::vector<Event> events;
