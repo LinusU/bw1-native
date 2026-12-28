@@ -23,6 +23,7 @@ std::vector<wire::Line>   lines;
 std::vector<wire::Prompt> prompts;
 std::vector<wire::Plate>  plates;
 std::vector<wire::Label>  labels;
+std::vector<wire::Balloon> balloons;
 float                     lineEnd;
 int                       rows;
 
@@ -191,9 +192,34 @@ void Text(const wchar_t* text, float x, float y, float size, const LH3DColor& co
 	Write(text, wcslen(text), x, y, size, LH3DColor(colour).GetColor(), 0);
 }
 
-void Balloon(float left, float top, float right, float bottom, unsigned long upper, unsigned long lower)
+namespace
 {
-	Fill(int(left) + kPixel, int(top) + kPixel, int(right) + kPixel, int(bottom) + kPixel, upper, lower, true);
+// GatheringText::DrawBubble() has the numbers.
+void Bubble(float left, float top, float right, float bottom, float corner, float tail, uint32_t side, uint32_t colour,
+            uint32_t upper, uint32_t more = 0)
+{
+	if (right <= left || bottom <= top)
+		return;
+	corner = (std::min)({corner, (right - left) * .5f, (bottom - top) * .5f});
+	tail = (std::min)((std::max)(tail, left + corner * 1.8f), right - corner * 1.8f);
+	balloons.push_back({{floorf(left) + kPixel, floorf(top) + kPixel},
+	                    {floorf(right) + kPixel, floorf(bottom) + kPixel},
+	                    corner,
+	                    {tail - corner * (side == 2 ? .85f : .15f) + kPixel, bottom - corner * .091f + kPixel},
+	                    colour,
+	                    upper,
+	                    side,
+	                    more});
+}
+} // namespace
+
+void Balloon(float left, float top, float right, float bottom, float corner, float tail, bool tail_on_right,
+             unsigned long colour, bool above, bool below)
+{
+	// They flash.
+	bool     seen = GetTickCount() % 750 < 400;
+	uint32_t more = (seen && above ? 1 : 0) | (seen && below ? 2 : 0);
+	Bubble(left, top, right, bottom, corner, tail, tail_on_right ? 2 : 1, colour, 0, more);
 }
 
 void Name(const VillagerName& name)
@@ -201,7 +227,8 @@ void Name(const VillagerName& name)
 	float    scale = std::clamp(name.Scale, 0.f, 1.f), x = name.ArrowX + kPixel;
 	uint32_t shade = uint32_t(scale * VILLAGER_NAME_BUBBLE_ALPHA) << 24;
 	float    head = name.ArrowY - VILLAGER_NAME_HEAD_LENGTH + kPixel;
-	Balloon(name.Left, name.Top, name.Right, name.Bottom, shade, shade);
+	Bubble(name.Left, name.Top, name.Right, name.Bottom, (name.Bottom - name.Top) * VILLAGER_NAME_CORNER_FRACTION, 0, 0,
+	       shade, shade >> 24);
 	Fill(x - VILLAGER_NAME_STEM_HALF_WIDTH, int(name.Bottom) + kPixel, x + VILLAGER_NAME_STEM_HALF_WIDTH, head, shade,
 	     shade);
 	for (int i = 0; i < VILLAGER_NAME_HEAD_LENGTH; i++)
@@ -236,5 +263,7 @@ void Overlay(Packet& p)
 	plates.clear();
 	p.labels.swap(labels);
 	labels.clear();
+	p.balloons.swap(balloons);
+	balloons.clear();
 }
 } // namespace bw1::bridge

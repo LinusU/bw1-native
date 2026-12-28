@@ -70,7 +70,8 @@ void Name(const VillagerName& name);
 void Text(const wchar_t* text, float x, float y, float size, const LH3DColor& colour);
 // What a signpost or a creature says: the balloon, and while there is a Rows, all that
 // GatheringText::DrawTextA() writes.
-void Balloon(float left, float top, float right, float bottom, unsigned long upper, unsigned long lower);
+void Balloon(float left, float top, float right, float bottom, float corner, float tail, bool tail_on_right,
+             unsigned long colour, bool above, bool below);
 struct Rows
 {
 	Rows();

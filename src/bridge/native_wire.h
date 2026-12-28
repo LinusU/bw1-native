@@ -32,6 +32,7 @@ enum StepFlags : uint32_t
 	kStepShapes = 16,  // Append the Shape records.
 	kStepStrands = 32, // Append the Strand records.
 	kStepOverlay = 64, // Append the Plate and Label records.
+	kStepBalloons = 512, // Append the Balloon records.
 };
 
 struct Step
@@ -218,6 +219,19 @@ struct Label
 	uint32_t style;      // 1: its letters turn, one after the other (HelpText::DrawPauseText).
 };
 
+// A rounded box behind some of the labels, which can have the tail of a speech bubble. The plates
+// are over it. With a tail it has square upper corners.
+struct Balloon
+{
+	float    from[2], to[2]; // In pixels of the game's picture.
+	float    corner;         // The radius of its corners, and the size of the tail's square.
+	float    tail[2];        // The upper left of the tail's square.
+	uint32_t colour;         // ARGB, at the bottom. The outline is black.
+	uint32_t upper;          // The alpha at the top, 0 to 255.
+	uint32_t side;           // 0: no tail, 1: its tip is at the lower left, 2: at the lower right.
+	uint32_t more;           // Arrows for the text that can be scrolled to. 1: upwards, 2: downwards.
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -232,6 +246,7 @@ enum PresentFlags : uint32_t
 	kPresentShapes = 64,   // Shape records follow, because of kStepShapes.
 	kPresentStrands = 128, // Strand records follow, because of kStepStrands.
 	kPresentOverlay = 256, // Plate and Label records follow, because of kStepOverlay.
+	kPresentBalloons = 2048, // Balloon records follow, because of kStepBalloons.
 };
 
 struct Present
@@ -264,7 +279,8 @@ struct Present
 // from the top down. Then with kPresentGestures a uint32_t count and as many Gesture, and
 // with kPresentTricons a uint32_t count and as many Tricon, with kPresentShapes a
 // uint32_t count and as many Shape, with kPresentStrands a uint32_t count and as many Strand,
-// and with kPresentOverlay a uint32_t count and as many Plate, and the same of Label.
+// with kPresentOverlay a uint32_t count and as many Plate, and the same of Label, and with
+// kPresentBalloons a uint32_t count and as many Balloon.
 
 #pragma pack(pop)
 
@@ -274,6 +290,6 @@ static_assert(sizeof(Line) == 528 && sizeof(Prompt) == 296 && sizeof(Ring) == 20
 static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
-static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152);
+static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152 && sizeof(Balloon) == 44);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

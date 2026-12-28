@@ -158,8 +158,8 @@ if(BW1_UNREAL_BRIDGE)
     "SetupThing::DrawBox[(]" "bw1::bridge::DrawBox(")
   bw1_hook(Black/GatheringText extra.h
     "void Bubble::Draw[(][)]\n{" "\\0\nbw1::bridge::Rows rows;"
-    "GatheringText::DrawBubble[(](left, top, right, bottom), z, cornerSize"
-    "bw1::bridge::Balloon(\\1, colour & LH3D_COLOR_RGB_MASK, colour), \\0")
+    "GatheringText::DrawBubble[(](left, top, right, bottom), z, (cornerSize, tailX, TailOnRight, colour)"
+    "bw1::bridge::Balloon(\\1, \\2, CanScrollUp, CanScrollDown), \\0")
   bw1_hook(Black/HelpText extra.h
     "Font->DrawTextRaw[(]word, "
     "bw1::bridge::Word(word, region.X1() + x, width, region.Y1() + y + y_offset, TextSize, colour, region),

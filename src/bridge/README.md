@@ -121,12 +121,14 @@ black counts as one.
   `y`. What the key does is a `Label`.
 - A `Plate` has one colour. Shading is sent as up to 32 plates next to each other.
 - Plates and labels are for: the state of a creature, those in a fight, the pause, names and
-  details of villagers, the balloons of signposts, how far a creature has learned something, the
+  details of villagers, the text of signposts, how far a creature has learned something, the
   worth of a sacrifice, the texts of scripts.
+- A `Balloon` is behind the text of a signpost or a creature, and the names and details of
+  villagers. `gatheringtext.raw` has its corners and its tail, see `GatheringText::DrawBubble`.
 
 The original hides names, details and rising numbers behind the land. These are missing:
 
-- The rounded corners and the tail of a balloon, and the pictures of gestures in it.
+- The pictures of gestures in a balloon.
 - The glow under the word that is sung, and the one around a creature's bulb.
 - The letters that turn around the hand.
 - What only games in a network show: messages, the time limit, who is waiting.
