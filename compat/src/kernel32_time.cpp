@@ -1,5 +1,8 @@
 // kernel32: clocks, system and file time conversions, and date/time formatting.
 #include "frame_replay.h"
+#ifdef BW1_UNREAL_BRIDGE
+#include "bridge.h"
+#endif
 #include <sys/time.h>
 
 #include <chrono>
@@ -48,6 +51,14 @@ timeval WallTime()
 		result.tv_sec = 991555200 + ns / 1000000000; // 2001-06-03 08:00 UTC
 		result.tv_usec = ns % 1000000000 / 1000;
 	}
+#ifdef BW1_UNREAL_BRIDGE
+	else if (bw1::bridge::Launched())
+	{
+		const auto us = bw1::bridge::WallTime();
+		result.tv_sec = us / 1000000;
+		result.tv_usec = us % 1000000;
+	}
+#endif
 	else
 		gettimeofday(&result, nullptr);
 	return result;
@@ -271,6 +282,10 @@ extern "C" unsigned long WINAPI GetTickCount(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
 		return replay->ReadTickMs(__builtin_return_address(0));
+#ifdef BW1_UNREAL_BRIDGE
+	if (bw1::bridge::Launched())
+		return static_cast<DWORD>(bw1::bridge::Now() / 1000000);
+#endif
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	// Win32 returns a DWORD that wraps every 49.7 days.
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
@@ -280,6 +295,10 @@ extern "C" ULONGLONG WINAPI GetTickCount64(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
 		return replay->TickMs();
+#ifdef BW1_UNREAL_BRIDGE
+	if (bw1::bridge::Launched())
+		return bw1::bridge::Now() / 1000000;
+#endif
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	return static_cast<ULONGLONG>(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
 }
@@ -291,6 +310,7 @@ extern "C" BOOL WINAPI QueryPerformanceCounter(LARGE_INTEGER* lpPerformanceCount
 		lpPerformanceCount->QuadPart = replay->Nanoseconds();
 		return TRUE;
 	}
+	// Also in real time with the bridge: the game only measures its sleeps with this, which are real.
 	auto elapsed = std::chrono::steady_clock::now().time_since_epoch();
 	lpPerformanceCount->QuadPart = std::chrono::duration_cast<std::chrono::nanoseconds>(elapsed).count();
 	return TRUE;

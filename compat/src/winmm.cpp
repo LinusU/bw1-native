@@ -2,6 +2,9 @@
 // calls. Timers run on one shared dispatcher thread. waveOut volume is stored but not applied to the
 // output. The devices the game probes for (microphone, CD audio, mixer) are reported absent.
 #include "frame_replay.h"
+#ifdef BW1_UNREAL_BRIDGE
+#include "bridge.h"
+#endif
 #include "kernel_object.h"
 #include <mmsystem.h>
 
@@ -176,6 +179,10 @@ DWORD WINAPI timeGetTime(void)
 {
 	if (auto* replay = bw1::FrameReplay::Get())
 		return replay->ReadTickMs(__builtin_return_address(0));
+#ifdef BW1_UNREAL_BRIDGE
+	if (bw1::bridge::Launched())
+		return static_cast<DWORD>(bw1::bridge::Now() / 1000000);
+#endif
 	static const Clock::time_point start = Clock::now();
 	return static_cast<DWORD>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - start).count());
 }
