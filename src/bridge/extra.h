@@ -4,9 +4,11 @@ struct HQMIXER__;
 class LH3DCreature;
 class LH3DObject;
 class Leash;
+class LHOSFile;
 struct LH3DColor;
 struct LH3DHair;
 struct LH3DSprite;
+struct LHPoint;
 struct LHRegion;
 struct VillagerName;
 
@@ -28,6 +30,11 @@ void FadeOut(HQMIXER__* mixer, unsigned long channel, unsigned long milliseconds
 
 // The camera, in camera.cpp.
 
+// A demonstration with the hand starts: reads it all, and leaves the file as it was.
+void Demonstration(LHOSFile& file);
+// Puts the cursor and the camera where the demonstration has them this many milliseconds after its
+// start, which mostly is between two of its records.
+void Demonstrate(unsigned long time);
 // The frame is drawn. What comes next can already move the camera for the one after it.
 void Drawn();
 // What is written on the screen, in overlay.cpp. Places are in pixels of it.

@@ -129,6 +129,10 @@ if(BW1_UNREAL_BRIDGE)
     "(ScaffoldPreview)${add}" "${extra}" "SetupThing::Draw(TextA|Box|BevBox)[(]" "bw1::bridge::Draw\\1(")
   bw1_hook(Black/Interface extra.h
     "void GInterface::ProcessFrameUpdates[(][)]\n{" "\\0\nbw1::bridge::Drawn();")
+  bw1_hook(Black/InterfaceMessage extra.h
+    "PlayBackStartTime = NextPlayBack[(]true, NULL[)];" "bw1::bridge::Demonstration(file); \\0"
+    "if [(]!single_record && record.RenderTime - PlayBackStartTime > time - PlayBackStartRenderTime[)][ \t\n]*{"
+    "\\0\nbw1::bridge::Demonstrate(time - PlayBackStartRenderTime);")
   bw1_hook(Black/JCMisc extra.h "(Boat|Cow|GrainPile|Sailor)${add}" "${extra}")
   bw1_hook(Black/LandFeature extra.h "(dinosaur|object|s_worm|s_worm_hole)${add}" "${extra}")
   bw1_hook(Black/PSysMagicSystem extra.h "(GameObject)${add}" "${extra}")
