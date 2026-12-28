@@ -30,4 +30,13 @@ void FadeOut(HQMIXER__* mixer, unsigned long channel, unsigned long milliseconds
 // A word of a subtitle.
 void Word(const wchar_t* word, float x, float width, float y, float size, const LH3DColor& colour,
           const LHRegion& region);
+// A mouse button or key to press, and what for. The place is before it is put to one side of the hand.
+struct PromptPlace
+{
+	int   x, y;
+	bool  left;
+	float icon, width;
+};
+void Prompt(const PromptPlace& place, int mode, int button, int mouse, const wchar_t* key, const wchar_t* text,
+            int align, int size, unsigned long colour, unsigned long tint);
 } // namespace bw1::bridge

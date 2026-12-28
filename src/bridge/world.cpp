@@ -20,7 +20,6 @@
 #include "Black/Mist.h"
 #include "Black/PSysGesture.h"
 #include "Black/alexmfc.h"
-#include "Black/camerahelp.h"
 #include "Lionhead/LH3DLib/development/InfluenceCircle.h"
 #include "Lionhead/LH3DLib/development/LH3DDivers.h"
 #include "Lionhead/LH3DLib/development/LH3DFade.h"
@@ -53,24 +52,6 @@ void Tint(float* rgb, LH3DColor c, int day)
 		rgb[i] = l > 0 ? rgb[i] / l : 1;
 }
 
-template <size_t N> void Text(uint16_t (&out)[N], const wchar_t* s)
-{
-	if (!s)
-		return;
-	size_t pos = 0;
-	while (*s && pos + 1 < N)
-	{
-		if (s[0] == '$' && s[1] == 'm' && s[2] >= '0' && s[2] <= '9')
-		{
-			s += 2;
-			while (*s >= '0' && *s <= '9')
-				s++;
-		}
-		else
-			out[pos++] = *s++;
-	}
-}
-
 void Hud(Packet& p, GGame& game)
 {
 	auto& h = p.header;
@@ -81,47 +62,6 @@ void Hud(Packet& p, GGame& game)
 		h.text_box[1] = t->Region.start.y;
 		h.text_box[2] = t->Region.end.x;
 		h.text_box[3] = t->Region.end.y;
-	}
-	for (auto* icon = KMIcon::First; icon && p.prompts.size() < 4; icon = icon->Next)
-	{
-		wire::Prompt q{};
-		q.flags = icon->Align;
-		q.x = icon->X;
-		q.y = icon->Y;
-		if (q.flags & KEYALIGN_AUTO_SIDE)
-		{
-			auto* hand = VisibleHand(game);
-			if (!hand)
-				continue;
-			q.x += hand->ScreenPos.x;
-			q.y += hand->ScreenPos.y;
-			static bool left = false;
-			if (q.x > 2 * h.width / 3)
-				left = true;
-			if (q.x < h.width / 3)
-				left = false;
-			q.left = left;
-		}
-		if (icon->AnimType == CH_ANIMTYPE_KEY)
-		{
-			q.flags |= 0x10000;
-			q.mouse = CH_MOUSETYPE_NONE;
-			if (!icon->Key)
-				Text(q.text, reinterpret_cast<wchar_t*>(icon->MouseType));
-			else
-				Text(q.text, icon->Text);
-		}
-		else
-		{
-			Text(q.text, icon->Text);
-			q.mode = icon->AnimType;
-			q.button = icon->Key;
-			q.mouse = icon->MouseType;
-		}
-		q.icon = icon->Size;
-		q.color = icon->Colour1.GetColor();
-		q.tint = icon->Colour2.GetColor();
-		p.prompts.push_back(q);
 	}
 	float height = h.eye[1];
 	if (height > 100)

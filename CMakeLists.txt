@@ -146,6 +146,13 @@ if(BW1_UNREAL_BRIDGE)
     "Font->DrawTextRaw[(]word, "
     "bw1::bridge::Word(word, region.X1() + x, width, region.Y1() + y + y_offset, TextSize, colour, region),
 			\\0")
+  bw1_hook(Black/camerahelp extra.h
+    "bool32_t isRight = false"
+    "bw1::bridge::PromptPlace at{x, (align & KEYALIGN_AT_HAND) == KEYALIGN_AT_HAND ? y : y + size / 2}; \\0"
+    "\n\tif [(]alpha[)]\n"
+    "\n\tat.left = isRight, at.icon = iconX, at.width = iconWidth;
+	bw1::bridge::Prompt(at, anim_type, key, mouse_type, label, text, align, size, textColour->GetColor(),
+	                    iconColour->GetColor());\\0")
   if(BW1_BRIDGE_CHECK)
     # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
     # the Z sorter.

@@ -39,6 +39,7 @@ POINT = struct.Struct("<3fI")
 SHAPE = struct.Struct("<I3fI")
 SKIN = struct.Struct("<3I")
 LINE = struct.Struct("<512sI2f")
+PROMPT = struct.Struct("<256s2f8I")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
 STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS = 1, 2, 4, 8, 16, 32
 PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES, STRANDS = 1, 2, 4, 8, 16, 32, 64, 128
@@ -49,7 +50,7 @@ GRACE = 0.05  # A frame that takes longer than this in real time moves the clock
 
 assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20
 assert GESTURE.size == 72 and TRICON.size == 28 and SHAPE.size == 20
-assert LINE.size == 524
+assert LINE.size == 524 and PROMPT.size == 296
 
 
 class Closed(Exception):
@@ -130,7 +131,8 @@ class Frame:
         at += mists * 40
         self.lines = written(LINE, payload, at, lines)
         at += lines * LINE.size
-        at += prompts * 296
+        self.prompts = written(PROMPT, payload, at, prompts)
+        at += prompts * PROMPT.size
         self.rings = list(struct.iter_unpack("<4fI", payload[at:at + rings * 20]))
         at += rings * 20 + glows * 12
         self.counts = dict(prompts=prompts, rings=rings, glows=glows, lines=lines, mists=mists)
@@ -210,7 +212,7 @@ class Game:
             return None
         header = self.read(PRESENT.size)
         counts = struct.unpack_from("<2I9I", header, 24)
-        fixed = counts[3] * 84 + counts[4] * 4 + counts[6] * 40 + counts[7] * LINE.size + counts[8] * 296 + \
+        fixed = counts[3] * 84 + counts[4] * 4 + counts[6] * 40 + counts[7] * LINE.size + counts[8] * PROMPT.size + \
             counts[9] * 20 + counts[10] * 12
         payload = bytearray()
         for _ in range(counts[2]):
