@@ -1391,7 +1391,8 @@ MMRESULT QSWaveMixGetPlayPosition(HQMIXER mixer, DWORD channel, MIXWAVE** wave, 
 	*wave = e.wave;
 	if (flags & QMIX_POSITION_MS)
 	{
-		*position = (DWORD)((uint64_t)frames * 1000 / e.wave->pcm.wf.nSamplesPerSec);
+		const DWORD rate = e.wave->pcm.wf.nSamplesPerSec;
+		*position = (DWORD)(((uint64_t)frames * 1000 + rate / 2) / rate); // to the nearest one
 	}
 	else
 	{
