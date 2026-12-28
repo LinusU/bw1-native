@@ -38,7 +38,7 @@ STRAND = struct.Struct("<I4fI")
 POINT = struct.Struct("<3fI")
 SHAPE = struct.Struct("<I3fI")
 SKIN = struct.Struct("<3I")
-LINE = struct.Struct("<512sI2f")
+LINE = struct.Struct("<512sI3f")
 PROMPT = struct.Struct("<256s2f8I")
 PLATE = struct.Struct("<4f2I")
 LABEL = struct.Struct("<128s3f3I")
@@ -52,7 +52,7 @@ GRACE = 0.05  # A frame that takes longer than this in real time moves the clock
 
 assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20
 assert GESTURE.size == 72 and TRICON.size == 28 and SHAPE.size == 20
-assert LINE.size == 524 and PROMPT.size == 296 and PLATE.size == 24 and LABEL.size == 152
+assert LINE.size == 528 and PROMPT.size == 296 and PLATE.size == 24 and LABEL.size == 152
 
 
 class Closed(Exception):

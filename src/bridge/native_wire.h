@@ -120,7 +120,7 @@ struct Line
 	uint16_t text[256];
 	uint32_t color; // ARGB
 	float    size;
-	float    y;     // The top of the line, in pixels of the game's picture.
+	float    x, y;  // The top left of the line, in pixels of the game's picture.
 };
 
 struct Prompt
@@ -270,7 +270,7 @@ struct Present
 
 static_assert(sizeof(Step) == 24 && sizeof(Event) == 20 && sizeof(Entity) == 84);
 static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
-static_assert(sizeof(Line) == 524 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
+static_assert(sizeof(Line) == 528 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
 static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);

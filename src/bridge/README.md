@@ -111,8 +111,8 @@ of the fishermen, and the graphics of bookmarks.
 All places and sizes are in pixels of the game's screen. Shadows are left out: a text in pure
 black counts as one.
 
-- A `Line` is one row of a subtitle. A sentence that is too long takes several. The original
-  starts all of its rows at the same left edge, which a `Line` cannot tell.
+- A `Line` is one row of a subtitle. A sentence that is too long takes several, which all start at
+  the same left edge.
 - A `Prompt` at the hand (`flags & 2`) has the top of its icon in `y`, and `x` is the place of the
   drawn hand before the prompt moves to one side. Others have their middle in `y`. With
   `flags & 0x10000` it is a key with its name in `text`, its right edge in `x` and its middle in

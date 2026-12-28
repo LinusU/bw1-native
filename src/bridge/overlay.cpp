@@ -92,7 +92,7 @@ void Word(const wchar_t* word, float x, float width, float y, float size, const 
 	bool   same = !lines.empty() && lines.back().y == y && x >= lineEnd - 1;
 	size_t at = 0;
 	if (!same)
-		lines.push_back({{}, LH3DColor(colour).GetColor(), size, y});
+		lines.push_back({{}, LH3DColor(colour).GetColor(), size, x, y});
 	else if (at = has(lines.back()); x > lineEnd + 1 && at + 1 < std::size(lines.back().text))
 		lines.back().text[at++] = ' ';
 	Copy(lines.back().text, word, wcslen(word), at);
