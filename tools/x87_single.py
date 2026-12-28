@@ -39,6 +39,10 @@ A constant such as 135.0f * PI_F / 180.0f is computed with doubles by the origin
 where it is used directly. Clang rounds every step to a float. The table has the original's number for each
 place where the two differ. It also has the one factor that the original has for several, as in x * 0.5f / 3.0f.
 
+The FPU's numbers can also be much smaller than a float. That matters for the length of a tiny vector: its
+squares are 0 as floats, and a division by the length gives nonsense. So the sum under a square root is
+computed a second time, with the range of doubles, and used where the first one is tiny.
+
 Usage: x87_single.py COMPILER ARGS... -o OUT.o -c SOURCE"""
 import json
 import math
@@ -58,7 +62,7 @@ from float_orders_lib.pointers import Pointers
 
 LINE = re.compile(r"^  (%[\w.$\"-]+) = (.*?)((?:, ![\w.]+ !\d+)*)$")
 OPERATION = re.compile(r"(f(?:add|sub|mul|div)) (?:\w+ )*?(float|double) (\S+), (\S+)$")
-SQUARE_ROOT = re.compile(r"(?:tail |notail )?call (?:\w+ )*?double @(?:sqrt|llvm\.sqrt\.f64)\(.*$")
+SQUARE_ROOT = re.compile(r"(?:tail |notail )?call (?:\w+ )*?double @(?:sqrt|llvm\.sqrt\.f64)\(double (?:\w+ )*(\S+)\)")
 SINGLE_ROOT = re.compile(r"(?:tail |notail )?call (?:\w+ )*?float @(?:sqrtf|llvm\.sqrt\.f32|_ZNSt3__16__math4sqrtB\w+Ef)\(float (?:\w+ )*(\S+)\)")
 COMPARISON = re.compile(r"fcmp (?:fast )?(\w+) (float|double) (\S+), (\S+)$")
 CONVERSION = re.compile(r"fpto([su])i (float|double) (\S+) to i(\d+)$")
@@ -90,6 +94,8 @@ MEMBER = re.compile(r"getelementptr (?:inbounds |nuw |nusw )*(.*?), ptr (%[\w.$\
 HARMLESS_CALL = re.compile(rf"@llvm\.(?!mem)|@(?:_ZNSt3__16__math\d+)?(?:{FUNCTIONS}|sqrt|fabs)f?(?:B\w+)?\(")
 RETURN = re.compile(r"^  ret float (%[\w.$\"-]+)")
 RESULT = "@bw1_x87_result"
+TINY = 2.0**-100  # below this a float may have lost bits of the products it is the sum of
+SPLITTER = 2.0**29 + 1  # Veltkamp's: rounds a double to 24 bits, whatever its size
 FTOL = """
 define internal i64 @x87_ftol(double %x) alwaysinline {
   %size = call double @llvm.fabs.f64(double %x)
@@ -316,13 +322,48 @@ class Function:
     def beside(self, variable):
         return '%"' + variable.replace('"', "")[1:] + '.all"'
 
+    def under_root(self, kind, value, base, lines):
+        """The double under a square root, with the range that it has in the FPU."""
+        exact = []
+
+        def compute(kind, value):
+            value = self.copies.get(value, value)
+            body = self.definitions.get(value, "")
+            if cast := CAST.match(body):
+                return compute(*cast.groups()[:2])
+            operation = OPERATION.match(body)
+            if not operation:
+                return self.operand(kind, value, base, f"part{len(exact)}", exact)
+            left, right = (compute(operation[2], part) for part in operation.groups()[2:])
+            name = f"{base}.step{len(exact)}"
+            exact.extend([
+                f'  %"{name}.wide" = {operation[1]} double {left}, {right}',
+                f'  %"{name}.scaled" = fmul double %"{name}.wide", {literal(SPLITTER)}',
+                f'  %"{name}.rest" = fsub double %"{name}.scaled", %"{name}.wide"',
+                f'  %"{name}" = fsub double %"{name}.scaled", %"{name}.rest"',
+            ])
+            return f'%"{name}"'
+
+        whole = self.operand(kind, value, base, "under", lines)
+        result = compute(kind, value)
+        if not any("= fmul double" in line and "scaled" not in line for line in exact):
+            return whole
+        lines += [
+            *exact,
+            f'  %"{base}.tiny" = fcmp olt double {whole}, {literal(TINY)}',
+            f'  %"{base}.argument" = select i1 %"{base}.tiny", double {result}, double {whole}',
+        ]
+        return f'%"{base}.argument"'
+
     def rewrite(self, lines):
         """The rewritten lines. What is assigned to a variable may reach another one, so this goes round again."""
+        self.definitions = {m[1]: m[2] for line in lines if (m := LINE.match(line))}
         candidates = {m[1] for line in lines if (m := VARIABLE.match(line))}
         for line in lines:
             if not (VARIABLE.match(line) or STORE.match(line) or (m := LINE.match(line)) and LOAD.match(m[2])):
                 if "llvm.lifetime" not in line and "#dbg_" not in line:
                     candidates.difference_update(re.findall(r"%[\w.$\"-]+", line))
+        self.copies = self.find_copies(lines, candidates)
         while True:
             self.wide, self.kept, self.calls = {}, set(), {}
             self.memory = Memory(lines, self.types)
@@ -331,6 +372,19 @@ class Function:
             if holders <= self.variables:
                 return result
             self.variables |= holders
+
+    @staticmethod
+    def find_copies(lines, variables):
+        """What was stored in these variables before in the same block, by the names it has when it is loaded."""
+        copies, stored = {}, {}
+        for line in lines:
+            if not line.startswith("  "):  # the label of a block
+                stored = {}
+            elif m := STORE.match(line):
+                stored[m[2]] = m[1]
+            elif (m := LINE.match(line)) and (load := LOAD.match(m[2])) and load[1] in variables & stored.keys():
+                copies[m[1]] = copies.get(stored[load[1]], stored[load[1]])
+        return copies
 
     def line(self, text):
         self.memory.follow(text)
@@ -391,16 +445,22 @@ class Function:
                 return lines + [f'  {name} = fptrunc double %"{base}.wide" to float']
             lines.append(f'  %"{base}.single" = fptrunc double %"{base}.wide" to float')
             return lines + [f'  {name} = fpext float %"{base}.single" to double']
-        if SQUARE_ROOT.match(body):
+        if m := SQUARE_ROOT.match(body):
+            argument = self.under_root("double", m[1], base, lines)
             return [
-                f'  %"{base}.wide" = {body}{debug}',
+                *lines,
+                f'  %"{base}.wide" = {body.replace(m[1] + ")", argument + ")")}{debug}',
                 f'  %"{base}.single" = fptrunc double %"{base}.wide" to float',
                 f'  {name} = fpext float %"{base}.single" to double',
             ]
-        if (m := SINGLE_ROOT.match(body)) and m[1] in self.wide:
+        if m := SINGLE_ROOT.match(body):
+            argument = self.under_root("float", m[1], base, lines)
+            if m[1] not in self.wide and len(lines) < 2:
+                return [text]
             self.used.add(("llvm.sqrt.f64", 1))
             return [
-                f'  %"{base}.wide" = call double @llvm.sqrt.f64(double {self.wide[m[1]]}){debug}',
+                *lines,
+                f'  %"{base}.wide" = call double @llvm.sqrt.f64(double {argument}){debug}',
                 f'  {name} = fptrunc double %"{base}.wide" to float',
             ]
         if (m := CHOICE.match(body)) and any(value in self.kept for value, _ in CHOSEN.findall(m[1])):

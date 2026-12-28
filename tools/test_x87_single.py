@@ -123,6 +123,29 @@ class X87SingleTest(unittest.TestCase):
         other = "  %2 = fmul float %1, 3.000000e+00"
         self.assertEqual(x87.with_constants(other, constants, used), [other])
 
+    def test_length_of_a_tiny_vector(self):
+        squares = "%3 = fmul float %1, %1", "%4 = fmul float %2, %2", "%5 = fadd float %3, %4"
+        lines = single(*squares, "%6 = call float @sqrtf(float %5)")
+        self.assertIn(f'  %"6.tiny" = fcmp olt double %"6.under", {x87.literal(2.0**-100)}', lines)
+        self.assertEqual(lines[-2:], [
+            '  %"6.wide" = call double @llvm.sqrt.f64(double %"6.argument")',
+            '  %6 = fptrunc double %"6.wide" to float'])
+        self.assertEqual(sum(".scaled\" = " in line for line in lines), 3)
+
+    def test_length_that_was_in_a_variable(self):
+        lines = single("%p = alloca float", "%2 = fmul float %1, %1", "store float %2, ptr %p, align 4",
+                       "%3 = load float, ptr %p, align 4", "%4 = call float @sqrtf(float %3)")
+        self.assertIn('  %"4.tiny" = fcmp olt double %"4.under", ' + x87.literal(2.0**-100), lines)
+
+    def test_length_with_the_order_of_the_original(self):
+        lines = single("%2 = fpext float %1 to double", "%3 = fmul double %2, %2", "%4 = fptrunc double %3 to float",
+                       "%5 = call float @sqrtf(float %4)")
+        self.assertIn('  %"5.tiny" = fcmp olt double %3, ' + x87.literal(2.0**-100), lines)
+
+    def test_root_of_something_else(self):
+        lines = "%3 = fadd float %1, %2", "%4 = call float @sqrtf(float %3)"
+        self.assertEqual(single(*lines), ["  " + line for line in lines])
+
     def test_factor_that_the_original_has_for_several(self):
         orders = x87.Orders("")
         orders.place = lambda location: ["A.cpp:1:2"]
