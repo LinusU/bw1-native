@@ -54,6 +54,7 @@
 #include "Black/PileWood.h"
 #include "Black/PotInfo.h"
 #include "Black/PBall.h"
+#include "Black/Reward.h"
 #include "Black/Script.h"
 #include "Black/ScriptHighlight.h"
 #include "Black/SpellIcon.h"
@@ -1099,6 +1100,10 @@ void Land(GGame& game)
 			store.Add(*object, How::Drawn);
 	for (auto* node = game.GameLists.objects.GetStart(); node; node = node->next.Get())
 		store.Add(*node->payload, How::Drawn);
+	// A chest is not on the land while it falls, nor at first when it has fallen.
+	for (auto* reward = Reward::FirstDrawn; reward; reward = reward->NextDrawn)
+		if (reward->State == REWARD_STATE_FALLING || reward->InsertPending)
+			store.Add(*reward, How::Drawn);
 	FOREACH_LH_LIST_HEAD(Whale, whale, game.GameLists.whales)
 	{
 		store.Add(*whale, How::Drawn);
