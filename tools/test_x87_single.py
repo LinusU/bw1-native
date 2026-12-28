@@ -32,6 +32,31 @@ class X87SingleTest(unittest.TestCase):
                          [f"  %2 = fmul float %1, {x87.reciprocal('float', '10.0')}"])
         self.assertIsNone(x87.reciprocal("float", "0.0"))
 
+    def test_reciprocal_is_a_double_for_a_double(self):
+        absolute = "%2 = call float @_ZNSt3__16__math4fabsB9nqe220106Ef(float %1)"
+        factor = x87.reciprocal("double", "10.0")
+        self.assertNotEqual(factor, x87.reciprocal("float", "10.0"))
+        self.assertIn(f'  %"4.wide" = fmul double %"4.left", {factor}',
+                      single(absolute, "%3 = fmul float %2, %y", "%4 = fdiv float %3, 1.000000e+01"))
+        for between in ("%3 = call float @f(float %2)", "%3 = load float, ptr %2"):
+            self.assertEqual(single(absolute, between, "%4 = fdiv float %3, 1.000000e+01")[-1],
+                             f"  %4 = fmul float %3, {x87.reciprocal('float', '10.0')}")
+
+    def test_call_of_an_inline_function(self):
+        source = x87.Source("""
+!1 = !DIFile(filename: "Length.h", directory: "/src")
+!2 = !DIFile(filename: "c++/v1/__math/roots.h", directory: "/sdk")
+!3 = distinct !DISubprogram(name: "GetLength", file: !1)
+!4 = distinct !DISubprogram(name: "sqrt", file: !2)
+!5 = !DILocation(line: 1, column: 1, scope: !4, inlinedAt: !6)
+!6 = distinct !DILocation(line: 2, column: 1, scope: !3, inlinedAt: !7)
+!7 = distinct !DILocation(line: 3, column: 1, scope: !3)
+!8 = !DILocation(line: 2, column: 5, scope: !3, inlinedAt: !7)
+""")
+        self.assertEqual(source.call(", !dbg !5"), ("7", True))
+        self.assertEqual(source.call(", !dbg !8"), ("7", False))
+        self.assertEqual(source.call(", !dbg !7"), (None, False))
+
     def test_division_by_a_constant_variable_divides(self):
         self.assertTrue(x87.divides_by_variable("/ MaximumSpeed;"))
         self.assertTrue(x87.divides_by_variable("/ (float)MaximumSpeed;"))
@@ -49,6 +74,11 @@ class X87SingleTest(unittest.TestCase):
         for kept in ("used", "stored"):
             result = single(*lines, sine=lambda debug, kind="": kept if kind else "used")
             self.assertEqual("  %4 = fmul float %3, %y" in result, kept == "stored")
+
+    def test_absolute_value_keeps_the_bits(self):
+        lines = single("%2 = call float @sinf(float %1)", "%3 = call float @llvm.fabs.f32(float %2)", "%4 = fmul float %3, %y")
+        self.assertIn('  %"3.all" = call double @llvm.fabs.f64(double %"2.all")', lines)
+        self.assertIn('  %"4.wide" = fmul double %"3.all", %"4.right"', lines)
 
     def test_sine_is_still_there_after_a_store(self):
         def product(*between):

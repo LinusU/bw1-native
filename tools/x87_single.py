@@ -18,7 +18,9 @@ that uses them directly rounds only its own result. Those operations are compute
 is exact enough: for a 32-bit integer and a float it differs once in about 2^29 times.
 
 A division by a literal is a multiplication by its reciprocal in the original, but one by a constant
-variable is a division. The IR has a number for both, so the source at the operator tells which it is.
+variable is a division. The IR has a number for both, so the source at the operator tells which it is. The
+reciprocal is a double where the number divided is one. The result of fabs(x) and the like is, also for a
+float: only C++'s own headers have a function for those.
 
 The sum or product of three operands or more depends on which two come first, and the original's compiler
 chose that by its own rules, differently at each place an inline function went to. The table
@@ -77,6 +79,9 @@ CHOSEN = re.compile(r"\[ ([^\s,]+), (%[\w.$\"-]+) \]")
 WIDER = re.compile(r"fpext float (\S+) to double$")
 NARROWER = re.compile(r"fptrunc double (\S+) to float$")
 NEGATION = re.compile(r"fneg (?:\w+ )*float (\S+)$")
+ABSOLUTE = re.compile(
+    r"(?:tail |notail )?call (?:\w+ )*?float @(?:fabsf|llvm\.fabs\.f32|_ZNSt3__16__math4fabsB\w+Ef)\(float (?:\w+ )*(\S+)\)"
+)
 NEGATED = " " + NEGATED_SINE  # what the table adds to the place of a sine's negation
 FUNCTIONS = "cos|sin|tan|acos|asin|atan|atan2|exp|log|log10|pow"
 SINE = re.compile(rf"(?:tail |notail )?call (?:\w+ )*?double @(?:llvm\.)?(?:{FUNCTIONS})(?:\.f64)?\(.*$")
@@ -88,6 +93,8 @@ FLOAT_CALL = re.compile(
     rf"|_ZNSt3__16__math\d+(?P<std>{FUNCTIONS})B\w+Ef+)\((?P<arguments>[^()]*)\)"
 )
 NAMED_CALL = re.compile(r"(?:tail |notail )?call (?:\w+ )*?float @([\w.$]+)\(")
+FLOAT_RESULT = re.compile(r"(?:tail |notail )?call (?:\w+ )*?float @")
+LIBRARY_CALL = re.compile(r"(?:tail |notail )?call (?:\w+ )*?float @_ZNSt3__16__math")
 POINTER_STORE = re.compile(r"^  store ptr ([^\s,]+), ptr ([%@][\w.$\"-]+)")
 POINTER_LOAD = re.compile(r"load ptr, ptr (%[\w.$\"-]+)")
 MEMBER = re.compile(r"getelementptr (?:inbounds |nuw |nusw )*(.*?), ptr (%[\w.$\"-]+), (.*)$")
@@ -128,9 +135,9 @@ class Source:
     """The source text behind the IR's debug locations."""
 
     def __init__(self, ir):
+        location = r"^!(\d+) = (?:distinct )?!DILocation\(line: (\d+), column: (\d+), scope: !(\d+)(?:, inlinedAt: !(\d+))?"
         self.locations = {
-            m[1]: (int(m[2]), int(m[3]), m[4])
-            for m in re.finditer(r"^!(\d+) = !DILocation\(line: (\d+), column: (\d+), scope: !(\d+)", ir, re.MULTILINE)
+            m[1]: (int(m[2]), int(m[3]), m[4], m[5]) for m in re.finditer(location, ir, re.MULTILINE)
         }
         scope = r"^!(\d+) = (?:distinct )?!DI(?:Subprogram|LexicalBlock\w*)\(.*?file: !(\d+)"
         self.scopes = {m[1]: m[2] for m in re.finditer(scope, ir, re.MULTILINE)}
@@ -143,11 +150,24 @@ class Source:
         match = re.search(r"!dbg !(\d+)", debug)
         if not match or match[1] not in self.locations:
             return ""
-        line, column, scope = self.locations[match[1]]
+        line, column, scope, _ = self.locations[match[1]]
         path = self.files.get(self.scopes.get(scope))
         if path not in self.text:
             self.text[path] = path.read_text("latin1").split("\n") if path else []
         return "\n".join(self.text[path][line - 1 : line + 1])[max(column - 1, 0) :]
+
+    def call(self, debug):
+        """Which call of an inline function a location is in, and whether it is in C++'s own headers there."""
+        location = re.search(r"!dbg !(\d+)", debug)
+        location = location and location[1]
+        library = False
+        while location in self.locations:
+            _, _, scope, call = self.locations[location]
+            if "c++/v1" not in str(self.files.get(self.scopes.get(scope), "")):
+                return call, library
+            library = True
+            location = call
+        return None, library
 
 
 def divides_by_variable(source):
@@ -313,6 +333,7 @@ class Function:
         self.double_precision = double_precision
         self.used = used  # the C functions called, for their declarations
         self.wide = {}  # float values that the FPU holds with more bits: the double with all of them
+        self.doubles = {}  # those that are doubles in the original's language, with the inline call they are in
 
     def operand(self, kind, value, base, name, lines):
         """The double for an operand, which may be wider than its type says."""
@@ -399,7 +420,7 @@ class Function:
                     candidates.difference_update(re.findall(r"%[\w.$\"-]+", line))
         self.copies = self.find_copies(lines, candidates)
         while True:
-            self.wide, self.kept, self.reciprocals, self.calls = {}, set(), set(), {}
+            self.wide, self.kept, self.reciprocals, self.calls, self.doubles = {}, set(), set(), {}, {}
             self.memory = Memory(lines, self.types)
             result = [line for text in lines for line in self.line(text)]
             stores = [m.groups()[:2] for line in lines if (m := STORE.match(line)) and m[2] in candidates]
@@ -421,6 +442,17 @@ class Function:
             elif (m := LINE.match(line)) and (load := LOAD.match(m[2])) and load[1] in variables & stored.keys():
                 copies[m[1]] = copies.get(stored[load[1]], stored[load[1]])
         return copies
+
+    def note_double(self, name, body, debug):
+        """Remembers a float that is a double for MSVC, which it stays until it is assigned or returned."""
+        call, library = self.source.call(debug)
+        if LIBRARY_CALL.match(body) or library and FLOAT_RESULT.match(body):
+            self.doubles[name] = call
+        elif m := OPERATION.match(body) or NEGATION.match(body):
+            operands = m.groups()[2:] if m.re is OPERATION else m.groups()
+            if m.re is not OPERATION or m[2] == "float":
+                if any(value in self.doubles and self.doubles[value] == call for value in operands):
+                    self.doubles[name] = call
 
     def line(self, text):
         self.memory.follow(text)
@@ -447,6 +479,7 @@ class Function:
         name, body, debug = match.groups()
         base = name.replace('"', "")[1:]
         lines = []
+        self.note_double(name, body, debug)
         if (m := LOAD.match(body)) and m[1] in self.variables:
             self.wide[name] = self.beside(name)
             self.kept.add(name)
@@ -467,8 +500,13 @@ class Function:
             lines.append(f'  %"{base}.long" = trunc i64 %"{base}.ftol" to i32')
             return lines + [f'  {name} = {sign.replace("u", "z")}ext i32 %"{base}.long" to i64']
         if (m := OPERATION.match(body)) and m[1] == "fdiv" and re.match(r"[-0-9]", m[4]) and m[3].startswith("%"):
-            factor = reciprocal(m[2], m[4])
+            is_double = name in self.doubles and not self.double_precision
+            factor = reciprocal("double" if is_double else m[2], m[4])
             if factor and not divides_by_variable(self.source.after(debug)):
+                if is_double:
+                    value = self.operand(m[2], m[3], base, "left", lines)
+                    lines.append(f'  %"{base}.wide" = fmul double {value}, {factor}{debug}')
+                    return [*lines, f'  {name} = fptrunc double %"{base}.wide" to float']
                 body = f"fmul {m[2]} {m[3]}, {factor}"
                 text = f"  {name} = {body}{debug}"
         if self.double_precision:
@@ -548,6 +586,12 @@ class Function:
             if m[1] in self.kept:
                 self.kept.add(name)
             return [f"  {wide} = fneg double {self.wide[m[1]]}", text]
+        if (m := ABSOLUTE.match(body)) and m[1] in self.wide:
+            self.used.add(("llvm.fabs.f64", 1))
+            self.wide[name] = wide
+            if m[1] in self.kept:
+                self.kept.add(name)
+            return [f"  {wide} = call double @llvm.fabs.f64(double {self.wide[m[1]]})", text]
         if (m := NAMED_CALL.match(body)) and m[1] in self.returning:
             how = self.sine(debug)
             if how == "used":

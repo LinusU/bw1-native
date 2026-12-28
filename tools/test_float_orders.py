@@ -7,7 +7,7 @@ import unittest
 import capstone
 
 from float_orders_lib.alignment import align, similarity, unmistakable
-from float_orders_lib.constants import original_factor, original_value, place_constants, place_factors
+from float_orders_lib.constants import original_divisor, original_factor, original_value, place_constants, place_factors
 from float_orders_lib.executable import Executable, Symbol
 from float_orders_lib.expressions import Node, Operand, chains, leaf, normalized
 from float_orders_lib.factors import constant_products, literal, merge_factors
@@ -317,10 +317,17 @@ class ConstantTest(unittest.TestCase):
         self.assertIsNone(original_value(2.3, {self.exact}))
 
     def test_only_what_differs_everywhere_is_in_the_table(self):
-        unit = [("f", {(self.place, self.rounded), (self.place, 4.0)}), ("g", {(self.place, self.rounded)})]
+        constant = self.place, self.rounded, False
+        unit = [("f", {constant, (self.place, 4.0, False)}), ("g", {constant})]
         originals = {"f": {self.exact, 4.0}}
         self.assertEqual(place_constants([unit], originals), {"Black/A.cpp:1:2": {repr(self.rounded): self.exact}})
         self.assertEqual(place_constants([unit], originals | {"g": {self.rounded}}), {})
+
+    def test_divisor(self):
+        self.assertAlmostEqual(original_divisor(-self.rounded, {1 / self.exact}), -self.exact, 14)
+        self.assertEqual(original_divisor(self.rounded, {1 / self.exact, 1 / self.rounded}), self.rounded)
+        self.assertEqual(original_divisor(self.rounded, {1 / self.exact, self.rounded}), self.rounded)
+        self.assertIsNone(original_divisor(self.rounded, {4.0}))
 
 
 class FactorTest(unittest.TestCase):

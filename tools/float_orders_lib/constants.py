@@ -20,6 +20,7 @@ from .places import STANDARD_LIBRARY, place_key
 
 LITERAL = re.compile(r"(?<![\w.%@])(0x[0-9A-F]{16}|-?\d+\.\d+e[+-]\d+)(?![\w.])")
 LOCATION = re.compile(r"!dbg !(\d+)")
+DIVISOR = re.compile(r"= fdiv (?:\w+ )*\S+, ([^\s,]+)")
 # How far the roundings of a few steps can take a number, for one part of it.
 ROUNDING = 1e-6
 CHUNK = 50  # functions for a process at a time
@@ -34,18 +35,19 @@ def open_executable(path, symbols):
 
 
 def source_constants(unit, body):
-    """The constants of a function in the IR, as pairs of place and value.
-
-    A divisor is left out: the original has its reciprocal, which tools/x87_single.py makes.
-    """
+    """The constants of a function in the IR, each with its place and whether something is divided by it."""
     found = set()
     for line in body.split("\n"):
         location = LOCATION.search(line)
-        if not location or "= fdiv " in line:
+        if not location:
             continue
+        divisor = DIVISOR.search(line)
         place = unit.place(location[1])[:1]
         if place and STANDARD_LIBRARY not in place[0][0]:
-            found |= {(place, literal_value(text)) for text in LITERAL.findall(line)}
+            found |= {
+                (place, literal_value(match[0]), bool(divisor) and match.start() == divisor.start(1))
+                for match in LITERAL.finditer(line)
+            }
     return found
 
 
@@ -88,13 +90,22 @@ def original_value(value, constants):
     return closest if value > 0 else -closest
 
 
+def original_divisor(value, constants):
+    """The same for a divisor. The original has its reciprocal, which tools/x87_single.py makes from it."""
+    if not value or not constants.isdisjoint({abs(value), abs(1 / value), as_float(abs(1 / value))}):
+        return value
+    factor = original_value(1 / value, constants)
+    return 1 / factor if factor else None
+
+
 def place_constants(units, originals):
     """The constants with another value in the original: {place: {value in the sources: value there}}."""
     found = defaultdict(set)
     for functions in units:
         for name, constants in functions:
-            for place, value in constants:
-                if name in originals and (other := original_value(value, originals[name])) is not None:
+            for place, value, divides in constants:
+                there = original_divisor if divides else original_value
+                if name in originals and (other := there(value, originals[name])) is not None:
                     found[place, value].add(other)
     table = defaultdict(dict)
     for (place, value), others in sorted(found.items()):
