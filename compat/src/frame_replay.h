@@ -52,7 +52,8 @@ public:
 		// Drydock schedules refreshes in whole nanoseconds. A nominal
 		// 100 ms boundary can arrive at 99,999,999 ns. Round to the
 		// nearest millisecond before applying the guest tick period.
-		return times.empty() ? ns / 1000000 : 600000 + (ns + 500000) / 10000000 * 10;
+		// With recorded clock reads the clock is past the boundary.
+		return times.empty() ? ns / 1000000 : 600000 + (ns + (reads.empty() ? 500000 : 0)) / 10000000 * 10;
 	}
 	// Drydock stamps messages in whole milliseconds, not in timer periods.
 	uint32_t MessageMs() const { return times.empty() ? TickMs() : 600000 + Nanoseconds() / 1000000; }
