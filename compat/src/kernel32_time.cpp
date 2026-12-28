@@ -221,7 +221,7 @@ std::string DefaultDatePicture(DWORD flags)
 {
 	if (flags & DATE_LONGDATE)
 	{
-		return "dddd, MMMM d, yyyy";
+		return "dddd, MMMM dd, yyyy"; // as in US English until Windows 7
 	}
 	if (flags & DATE_YEARMONTH)
 	{
