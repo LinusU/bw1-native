@@ -22,6 +22,8 @@ namespace bw1
 // Return addresses of clock reads in the original: LH3DTexture::Activate and the mixer's thread.
 static constexpr uint32_t kReadByTexture = 0x00838308;
 static constexpr uint32_t kReadByMixer = 0x1802d5b8;
+// CPUCheck::GetCPUSpeed's, which the native game doesn't make: it does not measure the speed.
+static constexpr std::array<uint32_t, 2> kReadsForSpeed = {0x004729b8, 0x004729c4};
 
 FrameReplay* FrameReplay::Get()
 {
@@ -102,6 +104,8 @@ FrameReplay::FrameReplay(const char* path)
 				moments[{read[4], thread}].push_back(ns);
 				continue;
 			}
+			if (std::find(kReadsForSpeed.begin(), kReadsForSpeed.end(), read[4]) != kReadsForSpeed.end())
+				continue;
 			if (read[2] >= reads.size())
 				reads.resize(read[2] + 1);
 			reads[read[2]].push_back({ns, read[3], read[4] == kReadByTexture});
