@@ -58,9 +58,8 @@ MSG Make(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 	// Mouse callbacks compare message times against the game clock and with each other.
 	auto* replay = FrameReplay::Get();
 	msg.time = replay ? replay->MessageMs() : (DWORD)GetTickCount();
-	POINT cursor;
-	GetCursorPos(&cursor);
-	msg.pt = cursor;
+	msg.pt.x = Input().mouseX;
+	msg.pt.y = Input().mouseY;
 	return msg;
 }
 

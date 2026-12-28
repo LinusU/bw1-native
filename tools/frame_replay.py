@@ -36,6 +36,8 @@ THREAD_LOCAL_STORAGE = 0xE10
 STATES = ("random seed", "local random seed", "game turn", "rand() seed")
 # Starting and stopping the mixer's DirectSound buffer (see compat/src/qmixer.cpp).
 MIXER_CALLS = (0x1802897B, 0x18028BDD)
+# The mouse thread starts to look where the cursor is (see compat/src/frame_replay.h).
+CURSOR_POLL = 0x007DBD80
 # For an x86 game that waits with its presentations and clock reads: fast enough that it is never late.
 HELD_MIPS = 100_000
 
@@ -281,7 +283,7 @@ def original(recording, folder, out, captures, limit, exe, exact=False, side="Or
     seed.write_text(json.dumps(dict(double_clicks=recording["double_clicks"], events=[])))
     inputs = {x["after"]: x["events"] for x in recording["inputs"]}
     if exact and not options:
-        calls = ",".join(f"{address:x}" for address in (*REPLAY_CALLS.values(), *MIXER_CALLS))
+        calls = ",".join(f"{address:x}" for address in (*REPLAY_CALLS.values(), *MIXER_CALLS, CURSOR_POLL))
         options = dict(log_clock_reads=str(out / "clock-reads.bin"), log_calls=calls)
     with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed, **options) as call, \
             (out / "present-ns.txt").open("x") as times, \

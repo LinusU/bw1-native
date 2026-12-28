@@ -1033,6 +1033,10 @@ BOOL WINAPI MessageBeep(UINT uType)
 
 BOOL WINAPI GetCursorPos(LPPOINT lpPoint)
 {
+	// The game's mouse thread polls the cursor whenever the first thread leaves it the time. The game skips
+	// movements that follow another too soon.
+	if (auto* replay = bw1::FrameReplay::Get(); replay && !IsUIThread())
+		replay->AwaitMoment(bw1::FrameReplay::kCursorPoll);
 	lpPoint->x = Input().mouseX;
 	lpPoint->y = Input().mouseY;
 	return TRUE;

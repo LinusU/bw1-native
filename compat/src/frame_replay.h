@@ -61,11 +61,13 @@ public:
 	// GetTickCount. The first thread gets the clock reads of BW1_CLOCK_READS, if set.
 	uint64_t ReadTickMs(const void* caller);
 	// Something the original did that its log of clock reads shows: a clock read of one of its DLLs, by its
-	// return address, a call logged with --log-calls, by the called address, or one of these.
+	// return address, an address logged with --log-calls, or one of these.
 	enum Moment : uint32_t
 	{
 		kTimerStart, // timeSetEvent
 		kLocalTime,  // GetLocalTime, also in time()
+		// The game's mouse thread starts to look where the cursor is.
+		kCursorPoll = 0x007dbd80,
 	};
 	// The threads of the original: the game's first, the one that runs multimedia timers, that of the
 	// mixer, and those of the game.
