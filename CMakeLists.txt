@@ -165,6 +165,9 @@ if(BW1_UNREAL_BRIDGE)
   bw1_hook(Black/PSysDraw extra.h
     "GetMaterial[(][)][)];[ \t\n]*LH3DRender::g_b_need_anim_uv = false;"
     "\\0\nbw1::bridge::Triangles(points.GetSize(), points.GetMemBuffer(), colours.GetMemBuffer(), 2, (float*)uvs.GetMemBuffer(), triangleCount, indices, ((ParticleChainCreator*)Creator)->GetMaterial(), ScrollOffset);")
+  bw1_hook(Lionhead/LH3DLib/development/LH3DWeather extra.h
+    "Draw2[(]x, z, 0[.]0f, RAIN_CELL_LINES, alpha[)];"
+    "bw1::bridge::Rain(x, LH3DIsland::GetAltitude(LH3DMapCoords(x, z)), z, alpha, LH3DAtmos::cloudheight); \\0")
   bw1_hook(Black/helpdude extra.h
     "LH3DTech::Draw3DWorldTriangle[(]HELPDUDE_TRAIL_VERTICES"
     "bw1::bridge::Triangles(HELPDUDE_TRAIL_VERTICES, s_TrailPositions, s_TrailColours, 1, s_TrailUVs, HELPDUDE_TRAIL_TRIANGLES, s_TrailIndices, material); \\0")

@@ -30,6 +30,8 @@ struct Packet
 	std::vector<wire::Label>  labels;
 	std::vector<wire::FxTexture> textures;
 	std::vector<wire::Quad>      quads;
+	std::vector<wire::Rain>      rain;
+	float                        gloom;
 	std::vector<wire::Balloon> balloons;
 	uint32_t                  asked; // The StepFlags of the step that this frame answers.
 };

@@ -22,7 +22,7 @@ renames them needs changes here. The option is off by default.
 | `world.cpp` | The camera, the light, symbols, rings, hair and ropes. |
 | `camera.cpp` | The camera of a frame, demonstrations with the hand, following the mouse. |
 | `overlay.cpp` | What is written on the screen. |
-| `effects.cpp` | The sprites and ribbons of the game's effects. |
+| `effects.cpp` | The sprites and ribbons of the game's effects, and where its weather rains. |
 | `extra.h` | What the build's copies of game sources call, see `bw1_hook` in CMakeLists.txt. |
 | `check.cpp` | Compares what is sent with what is drawn, only with `BW1_BRIDGE_CHECK`. |
 

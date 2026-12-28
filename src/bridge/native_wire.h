@@ -32,7 +32,7 @@ enum StepFlags : uint32_t
 	kStepShapes = 16,  // Append the Shape records.
 	kStepStrands = 32, // Append the Strand records.
 	kStepOverlay = 64, // Append the Plate and Label records.
-	kStepEffects = 128, // Append the FxTexture and Quad records.
+	kStepEffects = 128, // Append the FxTexture, Quad and Rain records, and the gloom.
 	kStepBalloons = 512, // Append the Balloon records.
 };
 
@@ -242,6 +242,14 @@ struct Quad
 	uint32_t flags;     // QuadFlags.
 };
 
+// Rain that falls on a square of 160 m, as the game draws it: 128 strokes from the ground to the clouds.
+struct Rain
+{
+	float centre[3]; // On the ground.
+	float alpha;     // How much a stroke covers at its foot, 0 to 1, before the fading with distance.
+	float height;    // Of the clouds that it comes from.
+};
+
 // A rounded box behind some of the labels, which can have the tail of a speech bubble. The plates
 // are over it. With a tail it has square upper corners.
 struct Balloon
@@ -269,7 +277,7 @@ enum PresentFlags : uint32_t
 	kPresentShapes = 64,   // Shape records follow, because of kStepShapes.
 	kPresentStrands = 128, // Strand records follow, because of kStepStrands.
 	kPresentOverlay = 256, // Plate and Label records follow, because of kStepOverlay.
-	kPresentEffects = 512, // FxTexture and Quad records follow, because of kStepEffects.
+	kPresentEffects = 512, // FxTexture, Quad and Rain records follow, and the gloom, because of kStepEffects.
 	kPresentBalloons = 2048, // Balloon records follow, because of kStepBalloons.
 };
 
@@ -304,7 +312,8 @@ struct Present
 // with kPresentTricons a uint32_t count and as many Tricon, with kPresentShapes a
 // uint32_t count and as many Shape, with kPresentStrands a uint32_t count and as many Strand,
 // with kPresentOverlay a uint32_t count and as many Plate, and the same of Label, and with
-// kPresentEffects a uint32_t count and as many FxTexture, and the same of Quad, and with
+// kPresentEffects a uint32_t count and as many FxTexture, the same of Quad and of Rain, and then
+// a float: how much the weather darkens what the camera looks at, 0 to 1. Last, with
 // kPresentBalloons a uint32_t count and as many Balloon.
 
 #pragma pack(pop)
@@ -316,6 +325,6 @@ static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
 static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152 && sizeof(Balloon) == 44);
-static_assert(sizeof(FxTexture) == 64 && sizeof(Quad) == 108);
+static_assert(sizeof(FxTexture) == 64 && sizeof(Quad) == 108 && sizeof(Rain) == 20);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

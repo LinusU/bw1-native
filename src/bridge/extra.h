@@ -56,6 +56,9 @@ void Forget(const LH3DSprite& sprite);
 void Triangles(long points, const LHPoint* positions, const LH3DColor* colours, int stride, const float* uvs,
                long triangles, const long* indices, const LH3DMaterial* material, float v_scroll = 0);
 
+// A square of rain that the game is drawing, and the weather's darkness where the camera looks.
+void Rain(float x, float ground, float z, int alpha, float height);
+
 // What is written on the screen, in overlay.cpp. Places are in pixels of it.
 
 // A word of a subtitle.

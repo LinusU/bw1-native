@@ -10,7 +10,9 @@
 #include "Black/Game.h"
 #include "Lionhead/LH3DLib/development/LH3DMaterial.h"
 #include "Lionhead/LH3DLib/development/LH3DRender.h"
+#include "Lionhead/LH3DLib/development/LH3DSky.h"
 #include "Lionhead/LH3DLib/development/LH3DSprite.h"
+#include "Lionhead/LH3DLib/development/LH3DStorm.h"
 #include "Lionhead/LH3DLib/development/LH3DTech.h"
 #include "Lionhead/LH3DLib/development/LH3DTexture.h"
 #include "Lionhead/LH3DLib/development/LHMatrix.h"
@@ -21,6 +23,7 @@ namespace
 {
 // What has been drawn since the last frame.
 std::vector<wire::Quad>         quads;
+std::vector<wire::Rain>         rain;
 std::vector<const LH3DTexture*> textures;
 const LH3DSprite*               last; // The sprite that the last of them is of.
 
@@ -148,8 +151,37 @@ void Triangles(long points, const LHPoint* positions, const LH3DColor* colours, 
 	last = nullptr;
 }
 
+void Rain(float x, float ground, float z, int alpha, float height)
+{
+	if (GGame::g_game && GGame::g_game->ViewMode == GAME_VIEW_MODE_WORLD)
+		rain.push_back({{x, ground, z}, alpha / 255.0f, height});
+}
+
+// The storms' shade and the overcast of scripts, where the camera looks. The original throws the
+// shade onto the land as a shadow.
+static float Gloom()
+{
+	float       gloom = std::clamp(LH3DSky::overcast, 0.0f, 1.0f);
+	const auto& focus = LH3DTech::g_camera.foc;
+	for (auto* storm = LH3DStorm::first; storm; storm = storm->Next)
+	{
+		if (storm->Killed)
+			continue;
+		const float outer = storm->OuterRadius, inner = storm->InnerRadius;
+		const float distance = hypotf(focus.x - storm->Pos.x, focus.z - storm->Pos.z);
+		if (distance >= outer)
+			continue;
+		const float within = distance <= inner ? 1.0f : (outer - distance) / (outer - inner);
+		gloom = (std::max)(gloom, std::clamp((storm->Info.Shade + 0.7f) * storm->Intensity, 0.0f, 1.0f) * within);
+	}
+	return gloom;
+}
+
 void Effects(Packet& p)
 {
+	p.rain.swap(rain);
+	rain.clear();
+	p.gloom = GGame::g_game ? Gloom() : 0;
 	p.quads.swap(quads);
 	quads.clear();
 	for (auto* texture : textures)

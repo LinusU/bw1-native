@@ -44,6 +44,7 @@ PLATE = struct.Struct("<4f2I")
 LABEL = struct.Struct("<128s3f3I")
 BALLOON = struct.Struct("<7f4I")
 QUAD = struct.Struct("<12f8f4I3I")
+RAIN = struct.Struct("<5f")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
 STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS, STEP_OVERLAY = 1, 2, 4, 8, 16, 32, 64
 STEP_EFFECTS, STEP_BALLOONS = 128, 512
@@ -189,7 +190,7 @@ class Frame:
             at += 4
             self.labels = written(LABEL, payload, at, count)
             at += count * LABEL.size
-        self.textures, self.quads = [], []
+        self.textures, self.quads, self.rain, self.gloom = [], [], [], 0.0
         if self.flags & EFFECTS:
             count, = struct.unpack_from("<I", payload, at)
             at += 4
@@ -199,6 +200,12 @@ class Frame:
             at += 4
             self.quads = list(QUAD.iter_unpack(payload[at:at + count * QUAD.size]))
             at += count * QUAD.size
+            count, = struct.unpack_from("<I", payload, at)
+            at += 4
+            self.rain = list(RAIN.iter_unpack(payload[at:at + count * RAIN.size]))
+            at += count * RAIN.size
+            self.gloom, = struct.unpack_from("<f", payload, at)
+            at += 4
         self.balloons = []
         if self.flags & BALLOONS:
             count, = struct.unpack_from("<I", payload, at)
@@ -284,9 +291,10 @@ class Game:
                 count = self.read(4)
                 payload += count + self.read(struct.unpack("<I", count)[0] * record.size)
         if struct.unpack_from("<I", header, 4)[0] & EFFECTS:
-            for size in 64, QUAD.size:
+            for size in 64, QUAD.size, RAIN.size:
                 count = self.read(4)
                 payload += count + self.read(struct.unpack("<I", count)[0] * size)
+            payload += self.read(4)
         if struct.unpack_from("<I", header, 4)[0] & BALLOONS:
             count = self.read(4)
             payload += count + self.read(struct.unpack("<I", count)[0] * BALLOON.size)
@@ -473,6 +481,8 @@ def main():
                         (frame.textures[q[25]].split("\\")[-1] if q[25] < len(frame.textures) else "-", q[26])
                         for q in frame.quads)
                     print(f"       {len(frame.quads)} quads {dict(used)}")
+                if frame.rain or frame.gloom:
+                    print(f"       {len(frame.rain)} squares of rain, gloom {frame.gloom:.2f}")
             frames.append((frame.seconds, frame.flags & IN_GAME, len(frame.entities), len(scene.entities),
                            frame.bones_count, frame.bytes - len(frame.picture), len(frame.removed)))
     except (Closed, TimeoutError, ConnectionError) as error:
