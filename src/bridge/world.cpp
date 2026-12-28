@@ -18,6 +18,7 @@
 #include "Black/camerahelp.h"
 #include "Lionhead/LH3DLib/development/InfluenceCircle.h"
 #include "Lionhead/LH3DLib/development/LH3DDivers.h"
+#include "Lionhead/LH3DLib/development/LH3DFade.h"
 #include "Lionhead/LH3DLib/development/LH3DMesh.h"
 #include "Lionhead/LH3DLib/development/LH3DMist.h"
 #include "Lionhead/LH3DLib/development/LH3DSky.h"
@@ -147,8 +148,19 @@ void Hud(Packet& p, GGame& game)
 // on it.
 bool PictureOnly(GGame& game)
 {
-	return game.ViewMode != GAME_VIEW_MODE_WORLD || SetupBox::Showing || SetupBox::GetCurrentActiveBox() ||
-	       (game.VideoPlayer && game.VideoFade == 1 && !GGame::FallingSpellVideo);
+	// Loading screens, logos and the front end present frames of their own, outside of the game's loop.
+	static uint32_t looped = 0;
+	bool            aside = game.data.FrameCount == looped;
+	looped = game.data.FrameCount;
+	return aside ||
+	       // The temple's rooms, the vision in a falling spell.
+	       game.ViewMode != GAME_VIEW_MODE_WORLD ||
+	       // A film, also while it fades away over the land.
+	       game.VideoPlayer ||
+	       // A dialog, which the game draws over the land, and the one that it replaces.
+	       SetupBox::GetCurrentActiveBox() || SetupBox::GetCurrentFadeBox() ||
+	       // The land behind a colour: scripts, and the way in and out of the temple.
+	       LH3DFade::g_color.a;
 }
 } // namespace
 
