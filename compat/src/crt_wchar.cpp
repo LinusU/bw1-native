@@ -15,6 +15,7 @@
 #include <string>
 
 #include "bw1_wchar.h"
+#include "printf_rounding.h"
 
 #if defined(__SIZEOF_WCHAR_T__) && __SIZEOF_WCHAR_T__ == 2
 
@@ -351,6 +352,10 @@ void format_wide(WideOut& out, const wchar_t* f, va_list ap)
 			case L'A':
 			{
 				double v = va_arg(ap, double);
+				if (conv == L'f')
+				{
+					v = bw1::RoundedLikeMsvc(v, s.has_prec ? s.prec : 6);
+				}
 				std::string text = render(narrow_spec(s, static_cast<char>(conv), false), v);
 				out.put_narrow(text.data(), text.size());
 				break;

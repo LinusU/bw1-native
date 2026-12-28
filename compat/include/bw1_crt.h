@@ -1,5 +1,5 @@
 /* MSVC CRT extensions that are not part of the C standard library on macOS.
- * Included from the string.h, stdlib.h, io.h, direct.h, process.h, malloc.h and tchar.h wrappers.
+ * Included from the stdio.h, string.h, stdlib.h, io.h, direct.h, process.h, malloc.h and tchar.h wrappers.
  * Names follow the MSVC CRT spelling; implementations live in compat/src/crt.cpp. */
 #ifndef BW1_CRT_H
 #define BW1_CRT_H
@@ -48,6 +48,8 @@ void _splitpath(const char* path, char* drive, char* dir, char* fname, char* ext
 void _makepath(char* path, const char* drive, const char* dir, const char* fname, const char* ext);
 
 /* ---- <stdio.h> ---- */
+int bw1_sprintf(char* buffer, const char* format, ...) __attribute__((format(printf, 2, 3)));
+int bw1_vsprintf(char* buffer, const char* format, va_list args) __attribute__((format(printf, 2, 0)));
 int _snprintf(char* buffer, size_t count, const char* format, ...);
 int _vsnprintf(char* buffer, size_t count, const char* format, va_list args);
 

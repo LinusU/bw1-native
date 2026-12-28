@@ -24,6 +24,7 @@
 #include "kernel_object.h"
 #include "malloc.h"
 #include "platform.h"
+#include "printf_rounding.h"
 #include "process.h"
 
 namespace
@@ -426,17 +427,119 @@ extern "C" void _makepath(char* path, const char* drive, const char* dir, const 
 }
 
 /* ---------------------------------------------------------------------------------------------
- * <stdio.h>: MSVC snprintf reports truncation as -1 instead of the would-be length.
+ * <stdio.h>: MSVC rounds %f differently, and snprintf reports truncation as -1 instead of the
+ * would-be length.
  * ------------------------------------------------------------------------------------------- */
+
+template<typename T>
+static void Print(std::string& out, const std::string& spec, T value)
+{
+	std::string text(snprintf(nullptr, 0, spec.c_str(), value), 0);
+	snprintf(text.data(), text.size() + 1, spec.c_str(), value);
+	out += text;
+}
+
+static std::string Format(const char* format, va_list args)
+{
+	std::string out;
+	for (const char* f = format; *f; f++)
+	{
+		if (*f != '%')
+		{
+			out += *f;
+			continue;
+		}
+		std::string spec = "%";
+		int decimals = -1;
+		for (f++; *f && strchr("-+ #0123456789.*", *f); f++)
+		{
+			if (*f == '*')
+			{
+				spec += std::to_string(va_arg(args, int));
+			}
+			else
+			{
+				spec += *f;
+			}
+		}
+		if (const size_t point = spec.find('.'); point != std::string::npos)
+		{
+			decimals = atoi(spec.c_str() + point + 1);
+		}
+		std::string size;
+		for (; *f && strchr("hlLqjzt", *f); f++)
+		{
+			size += *f;
+		}
+		if (strncmp(f, "I64", 3) == 0)
+		{
+			size = "ll";
+			f += 3;
+		}
+		spec += size + *f;
+		switch (*f)
+		{
+			case '\0': return out;
+			case '%': out += '%'; break;
+			case 'd':
+			case 'i':
+			case 'u':
+			case 'x':
+			case 'X':
+			case 'o':
+				if (size == "l" || size == "z" || size == "t")
+				{
+					Print(out, spec, va_arg(args, long));
+				}
+				else if (size.empty() || size[0] == 'h')
+				{
+					Print(out, spec, va_arg(args, int));
+				}
+				else
+				{
+					Print(out, spec, va_arg(args, long long));
+				}
+				break;
+			case 'c': Print(out, spec, va_arg(args, int)); break;
+			case 's': Print(out, spec, va_arg(args, const char*)); break;
+			case 'p': Print(out, spec, va_arg(args, void*)); break;
+			case 'f': Print(out, spec, bw1::RoundedLikeMsvc(va_arg(args, double), decimals < 0 ? 6 : decimals)); break;
+			case 'e':
+			case 'E':
+			case 'g':
+			case 'G': Print(out, spec, va_arg(args, double)); break;
+			default: BW1_UNIMPLEMENTED("sprintf with a conversion other than %diuxXocspfeEgG");
+		}
+	}
+	return out;
+}
+
+extern "C" int bw1_vsprintf(char* buffer, const char* format, va_list args)
+{
+	const std::string text = Format(format, args);
+	memcpy(buffer, text.c_str(), text.size() + 1);
+	return static_cast<int>(text.size());
+}
+
+extern "C" int bw1_sprintf(char* buffer, const char* format, ...)
+{
+	va_list args;
+	va_start(args, format);
+	int n = bw1_vsprintf(buffer, format, args);
+	va_end(args);
+	return n;
+}
 
 extern "C" int _vsnprintf(char* buffer, size_t count, const char* format, va_list args)
 {
-	int n = vsnprintf(buffer, count, format, args);
-	if (n < 0 || static_cast<size_t>(n) >= count)
+	const std::string text = Format(format, args);
+	if (count > 0)
 	{
-		return -1;
+		const size_t copied = std::min(count - 1, text.size());
+		memcpy(buffer, text.data(), copied);
+		buffer[copied] = '\0';
 	}
-	return n;
+	return text.size() < count ? static_cast<int>(text.size()) : -1;
 }
 
 extern "C" int _snprintf(char* buffer, size_t count, const char* format, ...)
