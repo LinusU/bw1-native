@@ -93,7 +93,6 @@ namespace
 {
 // Ids from here on are of things that are no objects of the game.
 constexpr uint32_t kPart = 0x80000000u;
-constexpr uint32_t kIntroHandId = kPart;
 constexpr uint32_t kExtraId = 0xa0000000u;
 // The parts of an object: 1 to 6 are a villager's eyes in a cutscene, 1 and 2 a creature's eyes, 3
 // and 4 its eyelids, 1 to 3 the stones or lights of a gate.
@@ -1038,14 +1037,11 @@ private:
 
 Store store;
 
-// The advisors, the family, their eyes and the hand of the introduction are drawn separately from
-// the landscape.
+// The advisors, the family and their eyes are drawn separately from the landscape.
 void Specials(Packet& p, GGame& game)
 {
 	for (auto* v = SuperVillager::g_first; v; v = v->Next)
 		store.Actor(*v);
-	if (Intro::HandActivated && Intro::Hand)
-		store.Part(kIntroHandId, 0, Intro::Hand, Intro::Hand->matrix);
 	if (Intro::FireBall && Intro::FireBall->State != CHEVEAUX_DE_FEU_STATE_GONE)
 	{
 		auto& at = Intro::FireBall->Pos;
