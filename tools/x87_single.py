@@ -41,7 +41,8 @@ place where the two differ. It also has the one factor that the original has for
 
 The FPU's numbers can also be much smaller than a float. That matters for the length of a tiny vector: its
 squares are 0 as floats, and a division by the length gives nonsense. So the sum under a square root is
-computed a second time, with the range of doubles, and used where the first one is tiny.
+computed a second time, with the range of doubles, and used where the first one is tiny. The reciprocal of such a
+length is too large for a float, but not for the FPU, which keeps it for the products it is used in.
 
 Usage: x87_single.py COMPILER ARGS... -o OUT.o -c SOURCE"""
 import json
@@ -96,6 +97,7 @@ RETURN = re.compile(r"^  ret float (%[\w.$\"-]+)")
 RESULT = "@bw1_x87_result"
 TINY = 2.0**-100  # below this a float may have lost bits of the products it is the sum of
 SPLITTER = 2.0**29 + 1  # Veltkamp's: rounds a double to 24 bits, whatever its size
+ONE = "1.000000e+00"
 FTOL = """
 define internal i64 @x87_ftol(double %x) alwaysinline {
   %size = call double @llvm.fabs.f64(double %x)
@@ -305,7 +307,9 @@ class Function:
         self.source = source
         self.sine = sine  # "used" or "stored" for the location of a call: whether its result kept all bits
         self.kept = set()  # the results that did, and what they were assigned to
+        self.reciprocals = set()  # those of them that are reciprocals, which only variables keep
         self.variables = set()  # float variables that hold them, which get a double variable beside them
+        self.reciprocal_variables = set()
         self.double_precision = double_precision
         self.used = used  # the C functions called, for their declarations
         self.wide = {}  # float values that the FPU holds with more bits: the double with all of them
@@ -322,6 +326,40 @@ class Function:
     def beside(self, variable):
         return '%"' + variable.replace('"', "")[1:] + '.all"'
 
+    @staticmethod
+    def with_24_bits(name):
+        """Rounds the double NAME.wide to NAME, without the limits that the size of a float has."""
+        return [
+            f'  %"{name}.scaled" = fmul double %"{name}.wide", {literal(SPLITTER)}',
+            f'  %"{name}.rest" = fsub double %"{name}.scaled", %"{name}.wide"',
+            f'  %"{name}" = fsub double %"{name}.scaled", %"{name}.rest"',
+        ]
+
+    def reciprocal_of(self, kind, value, name, debug):
+        """1 / value, which may be larger than a float while it is in the FPU."""
+        base = name.replace('"', "")[1:]
+        lines = []
+        value = self.operand(kind, value, base, "right", lines)
+        self.used.add(("llvm.fabs.f64", 1))
+        result = name if kind == "double" else self.beside(name)
+        lines += [
+            f'  %"{base}.large.wide" = fdiv double {ONE}, {value}{debug}',
+            *self.with_24_bits(f"{base}.large"),
+            f'  %"{base}.single" = fptrunc double %"{base}.large.wide" to float',
+            f'  %"{base}.normal" = fpext float %"{base}.single" to double',
+            f'  %"{base}.size" = call double @llvm.fabs.f64(double %"{base}.normal")',
+            f'  %"{base}.over" = fcmp oeq double %"{base}.size", {literal(math.inf)}',
+            f'  %"{base}.divides" = fcmp une double {value}, 0.0',
+            f'  %"{base}.fits" = and i1 %"{base}.over", %"{base}.divides"',
+            f'  {result} = select i1 %"{base}.fits", double %"{base}.large", double %"{base}.normal"',
+        ]
+        if kind == "float":
+            lines.append(f'  {name} = bitcast float %"{base}.single" to float')
+            self.wide[name] = result
+        self.kept.add(name)
+        self.reciprocals.add(name)
+        return lines
+
     def under_root(self, kind, value, base, lines):
         """The double under a square root, with the range that it has in the FPU."""
         exact = []
@@ -336,12 +374,8 @@ class Function:
                 return self.operand(kind, value, base, f"part{len(exact)}", exact)
             left, right = (compute(operation[2], part) for part in operation.groups()[2:])
             name = f"{base}.step{len(exact)}"
-            exact.extend([
-                f'  %"{name}.wide" = {operation[1]} double {left}, {right}',
-                f'  %"{name}.scaled" = fmul double %"{name}.wide", {literal(SPLITTER)}',
-                f'  %"{name}.rest" = fsub double %"{name}.scaled", %"{name}.wide"',
-                f'  %"{name}" = fsub double %"{name}.scaled", %"{name}.rest"',
-            ])
+            exact.append(f'  %"{name}.wide" = {operation[1]} double {left}, {right}')
+            exact.extend(self.with_24_bits(name))
             return f'%"{name}"'
 
         whole = self.operand(kind, value, base, "under", lines)
@@ -365,10 +399,12 @@ class Function:
                     candidates.difference_update(re.findall(r"%[\w.$\"-]+", line))
         self.copies = self.find_copies(lines, candidates)
         while True:
-            self.wide, self.kept, self.calls = {}, set(), {}
+            self.wide, self.kept, self.reciprocals, self.calls = {}, set(), set(), {}
             self.memory = Memory(lines, self.types)
             result = [line for text in lines for line in self.line(text)]
-            holders = {m[2] for line in lines if (m := STORE.match(line)) and m[1] in self.kept} & candidates
+            stores = [m.groups()[:2] for line in lines if (m := STORE.match(line)) and m[2] in candidates]
+            holders = {variable for value, variable in stores if value in self.kept}
+            self.reciprocal_variables |= {variable for value, variable in stores if value in self.reciprocals}
             if holders <= self.variables:
                 return result
             self.variables |= holders
@@ -389,7 +425,7 @@ class Function:
     def line(self, text):
         self.memory.follow(text)
         if (m := STORE.match(text)) and m[2] not in self.variables:
-            self.memory.store(m[2], m[1] if m[1] in self.kept else None)
+            self.memory.store(m[2], m[1] if m[1] in self.kept - self.reciprocals else None)
         if (m := STORE.match(text)) and m[2] in self.variables:
             lines = []
             value = self.wide.get(m[1])
@@ -414,6 +450,8 @@ class Function:
         if (m := LOAD.match(body)) and m[1] in self.variables:
             self.wide[name] = self.beside(name)
             self.kept.add(name)
+            if m[1] in self.reciprocal_variables:
+                self.reciprocals.add(name)
             return [text, f"  {self.beside(name)} = load double, ptr {self.beside(m[1])}"]
         if (m := LOAD.match(body)) and (value := self.memory.load(m[1])):
             self.wide[name] = self.wide[value]
@@ -437,6 +475,8 @@ class Function:
             return [text]
         if m := OPERATION.match(body):
             operation, kind, *values = m.groups()
+            if operation == "fdiv" and values[0] == ONE and values[1].startswith("%"):
+                return self.reciprocal_of(kind, values[1], name, debug)
             if kind == "float" and not any(v in self.wide for v in values):
                 return [text]
             left, right = (self.operand(kind, v, base, n, lines) for v, n in zip(values, ("left", "right")))
@@ -498,6 +538,8 @@ class Function:
             self.wide[name] = m[1]
             if m[1] in self.kept:
                 self.kept.add(name)
+            if m[1] in self.reciprocals:
+                self.reciprocals.add(name)
             return [text]
         if (m := NEGATION.match(body)) and m[1] in self.wide:
             if m[1] in self.kept and self.sine(debug, NEGATED) == "stored":

@@ -142,6 +142,24 @@ class X87SingleTest(unittest.TestCase):
                        "%5 = call float @sqrtf(float %4)")
         self.assertIn('  %"5.tiny" = fcmp olt double %3, ' + x87.literal(2.0**-100), lines)
 
+    def test_reciprocal_of_a_tiny_length(self):
+        """float scale = 1.0f / length; *z = scale * x;"""
+        lines = single(
+            "%scale = alloca float, align 4", "%3 = fdiv float 1.000000e+00, %1", "store float %3, ptr %scale, align 4",
+            "%4 = load float, ptr %scale, align 4", "%5 = fmul float %4, %2")
+        self.assertIn('  %"3.fits" = and i1 %"3.over", %"3.divides"', lines)
+        self.assertIn('  %"3.all" = select i1 %"3.fits", double %"3.large", double %"3.normal"', lines)
+        self.assertIn('  %"4.all" = load double, ptr %"scale.all"', lines)
+        self.assertEqual(lines[-2:], [
+            '  %"5.wide" = fmul double %"4.all", %"5.right"',
+            '  %5 = fptrunc double %"5.wide" to float'])
+
+    def test_reciprocal_in_memory_is_a_float(self):
+        lines = single(
+            "%3 = fdiv float 1.000000e+00, %1", "store float %3, ptr %2, align 4", "%4 = load float, ptr %2, align 4",
+            "%5 = fmul float %4, %4")
+        self.assertEqual(lines[-1], "  %5 = fmul float %4, %4")
+
     def test_root_of_something_else(self):
         lines = "%3 = fadd float %1, %2", "%4 = call float @sqrtf(float %3)"
         self.assertEqual(single(*lines), ["  " + line for line in lines])
