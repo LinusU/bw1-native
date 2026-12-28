@@ -8,6 +8,7 @@
 #include <limits.h>
 #include <math.h>
 #include <algorithm>
+#include <new>
 #include <malloc/malloc.h>
 #include <string>
 #include <stdint.h>
@@ -882,4 +883,15 @@ extern "C" uintptr_t _beginthreadex(void* security, unsigned int stack_size, uns
 extern "C" void _endthreadex(unsigned int retval)
 {
 	bw1::ExitCurrentThread(retval);
+}
+
+// The game reads some memory before it writes to it, such as the rows below a movie and the points of a
+// creature's hair. There it finds the zeros of pages that are new from Windows. malloc gives out used memory.
+void* operator new(size_t size)
+{
+	if (void* memory = calloc(1, std::max<size_t>(size, 1)))
+	{
+		return memory;
+	}
+	throw std::bad_alloc();
 }
