@@ -12,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <vector>
 #include <time.h>
 
 #include "winbase_compat.h"
@@ -78,15 +79,13 @@ public:
 	const int fd;
 };
 
-// A find handle owns a directory stream and the pattern it was opened with.
+// A find handle owns the matching names that are still to come, last one first.
 class FindObject : public KernelObject
 {
 public:
-	FindObject(void* dir, std::string directory, std::string pattern);
-	~FindObject() override;
-	void* const dir; // DIR*, kept opaque so this header stays free of <dirent.h>
+	FindObject(std::vector<std::string> names, std::string directory);
+	std::vector<std::string> names;
 	const std::string directory; // translated host path of the directory
-	const std::string pattern;
 };
 
 // The object behind h if it has the given kind. Otherwise sets ERROR_INVALID_HANDLE and returns null.

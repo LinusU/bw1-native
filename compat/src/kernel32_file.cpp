@@ -13,6 +13,7 @@
 #include <sys/statvfs.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -89,19 +90,24 @@ void FillFindData(WIN32_FIND_DATAA* data, const std::string& path, const char* n
 	strncpy(data->cFileName, name, sizeof(data->cFileName) - 1);
 }
 
-// The next directory entry matching the find's pattern, if any.
+// NTFS lists a directory by upper-case name. The game shows and numbers files in the order it finds them.
+bool ListedAfter(const std::string& a, const std::string& b)
+{
+	return std::lexicographical_compare(b.begin(), b.end(), a.begin(), a.end(), [](unsigned char x, unsigned char y) {
+		return toupper(x) < toupper(y);
+	});
+}
+
+// The next name that the find has left, if any.
 bool NextMatch(FindObject* find, WIN32_FIND_DATAA* data)
 {
-	DIR* stream = static_cast<DIR*>(find->dir);
-	while (struct dirent* entry = readdir(stream))
+	if (find->names.empty())
 	{
-		if (fnmatch(find->pattern.c_str(), entry->d_name, FNM_CASEFOLD) == 0)
-		{
-			FillFindData(data, JoinPath(find->directory, entry->d_name), entry->d_name);
-			return true;
-		}
+		return false;
 	}
-	return false;
+	FillFindData(data, JoinPath(find->directory, find->names.back()), find->names.back().c_str());
+	find->names.pop_back();
+	return true;
 }
 
 // MS-DOS device names cannot be created as files; CreateFile on them must not create host files.
@@ -194,14 +200,9 @@ FileObject::~FileObject()
 	close(fd);
 }
 
-FindObject::FindObject(void* stream, std::string dirPath, std::string pat)
-	: KernelObject(ObjectKind::Find, true, false), dir(stream), directory(std::move(dirPath)), pattern(std::move(pat))
+FindObject::FindObject(std::vector<std::string> matches, std::string dirPath)
+	: KernelObject(ObjectKind::Find, true, false), names(std::move(matches)), directory(std::move(dirPath))
 {
-}
-
-FindObject::~FindObject()
-{
-	closedir(static_cast<DIR*>(dir));
 }
 
 HANDLE WrapFileDescriptor(int fd)
@@ -797,7 +798,17 @@ extern "C" HANDLE WINAPI FindFirstFileA(LPCSTR lpFileName, LPWIN32_FIND_DATAA lp
 		SetLastError(ERROR_PATH_NOT_FOUND);
 		return INVALID_HANDLE_VALUE;
 	}
-	FindObject* find = new FindObject(stream, host, pattern);
+	std::vector<std::string> names;
+	while (struct dirent* entry = readdir(stream))
+	{
+		if (fnmatch(pattern.c_str(), entry->d_name, FNM_CASEFOLD) == 0)
+		{
+			names.push_back(entry->d_name);
+		}
+	}
+	closedir(stream);
+	std::sort(names.begin(), names.end(), ListedAfter);
+	FindObject* find = new FindObject(std::move(names), host);
 	if (!NextMatch(find, lpFindFileData))
 	{
 		find->Release();
