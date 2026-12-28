@@ -1,5 +1,6 @@
 // What the renderer needs to know of the land besides its objects, and what is on the screen.
 #include "bridge.h"
+#include "extra.h"
 #include "scene.h"
 
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include "Lionhead/LH3DLib/development/LH3DMesh.h"
 #include "Lionhead/LH3DLib/development/LH3DMist.h"
 #include "Lionhead/LH3DLib/development/LH3DSky.h"
+#include "Lionhead/LH3DLib/development/LH3DSprite.h"
 #include "Lionhead/LH3DLib/development/LH3DTech.h"
 
 namespace bw1::bridge
@@ -195,6 +197,9 @@ void Gestures(Packet& p)
 	}
 }
 
+// What Symbol() has got since the last frame.
+std::vector<wire::Tricon> symbols;
+
 // Whether the player has to see the game's own picture, because the renderer has nothing for what is
 // on it.
 bool PictureOnly(GGame& game)
@@ -214,6 +219,29 @@ bool PictureOnly(GGame& game)
 	       LH3DFade::g_color.a;
 }
 } // namespace
+
+void Symbol(const LH3DSprite& sprite)
+{
+	auto& view = LH3DTech::g_info_transform;
+	// As LH3DSprite::Draw() does it.
+	auto along = [&](int axis)
+	{
+		auto* m = &LH3DTech::g_world_to_camera.GetVectorX().x + axis;
+		return m[0] * sprite.pos.x + m[3] * sprite.pos.y + m[6] * sprite.pos.z + m[9];
+	};
+	float z = along(2);
+	if (z <= view.NearClip)
+		return;
+	wire::Tricon out{};
+	out.frame = sprite.Frame;
+	out.frames_per_row = sprite.FramesPerRow;
+	out.x = (1 + along(0) * view.InvHalfTanFovX / z) * view.HalfRes.x;
+	out.y = (1 - along(1) * view.InvHalfTanFovY / z) * view.HalfRes.y;
+	out.size = 2 * sprite.Size * view.InvHalfTanFovX / z * view.HalfRes.x;
+	out.angle = sprite.angle;
+	out.colour = LH3DColor(sprite.colour).GetColor();
+	symbols.push_back(out);
+}
 
 bool Leave()
 {
@@ -238,6 +266,8 @@ void Snapshot(Packet& p)
 {
 	auto& h = p.header;
 	auto* game = GGame::g_game;
+	p.tricons.swap(symbols);
+	symbols.clear();
 	if (!game || !LH3DMesh::g_pack || !GLandscape::Filename[0])
 	{
 		h.flags |= wire::kPresentPictureOnly;

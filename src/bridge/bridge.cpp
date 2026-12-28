@@ -349,6 +349,7 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	p.rings.clear();
 	p.glows.clear();
 	p.gestures.clear();
+	p.tricons.clear();
 	s.pixels.clear();
 	auto& head = p.header;
 	head = {};
@@ -378,15 +379,22 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	head.glow_count = p.glows.size();
 	if (s.step.flags & wire::kStepPicture)
 		s.Picture(texture, w, h, x, y, width, height);
-	uint32_t gestures = p.gestures.size();
-	bool     wanted = s.step.flags & wire::kStepGestures;
-	if (wanted)
-		head.flags |= wire::kPresentGestures;
-	else
-		p.gestures.clear();
+	// The records that came later into the protocol, for those who ask for them.
+	auto last = [&](uint32_t asked, uint32_t follows, auto& records, uint32_t& count)
+	{
+		if (!(s.step.flags & asked))
+			records.clear();
+		else
+			head.flags |= follows;
+		count = records.size();
+		return iovec{&count, s.step.flags & asked ? sizeof(count) : 0};
+	};
+	uint32_t gestures, tricons;
+	auto     gestureCount = last(wire::kStepGestures, wire::kPresentGestures, p.gestures, gestures);
+	auto     triconCount = last(wire::kStepTricons, wire::kPresentTricons, p.tricons, tricons);
 	iovec parts[] = {{&head, sizeof(head)}, Part(p.aliases), Part(p.entities), Part(p.removed), Part(p.bones),
 	                 Part(p.mists),         Part(p.lines),   Part(p.prompts),  Part(p.rings),   Part(p.glows),
-	                 Part(s.pixels),        {&gestures, wanted ? sizeof(gestures) : 0},    Part(p.gestures)};
+	                 Part(s.pixels),        gestureCount,    Part(p.gestures), triconCount,     Part(p.tricons)};
 	if (!s.Send(parts, std::size(parts)))
 		return s.Stop();
 	s.Next();

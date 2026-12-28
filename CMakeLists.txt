@@ -118,6 +118,8 @@ endfunction()
 if(BW1_UNREAL_BRIDGE)
   set(add "->Add(For)?Drawing[(]")
   set(extra "bw1::bridge::Extra(\\1), \\0")
+  bw1_hook(Black/CameraModeNew3 extra.h
+    "SetSize[(]size[)];[ \t\n]*TriconSprite->Draw[(][)]" "\\0, bw1::bridge::Symbol(*TriconSprite)")
   bw1_hook(Black/Creature3D extra.h
     "eyeball->SetColorSpecular[(][^)]*[)]" "\\0, bw1::bridge::Extra(eyeball, this, 1 + eye)"
     "eyelid->specular = DynamicShadow->specular" "\\0, bw1::bridge::Extra(eyelid, this, 3 + eye)")

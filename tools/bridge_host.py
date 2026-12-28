@@ -33,15 +33,17 @@ PRESENT = struct.Struct("<IIQd2I9I128s8f12fQ2if4i")
 ENTITY = struct.Struct("<IiIIII12f2fI")
 BONES = struct.Struct("<IiIII")
 GESTURE = struct.Struct("<IiiI14f")
+TRICON = struct.Struct("<2I4fI")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
-STEP_PICTURE, STEP_QUIT, STEP_GESTURES = 1, 2, 4
-PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES = 1, 2, 4, 8, 16
+STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS = 1, 2, 4, 8
+PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS = 1, 2, 4, 8, 16, 32
 MORPH, COLOUR, POSED = 1, 2, 4
 HAND, ADVISOR = 0xB0000000, 0xC0000000
 RIGID = 0.002  # How far an eye may move in the head, in metres.
 GRACE = 0.05  # A frame that takes longer than this in real time moves the clock by itself.
 
-assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20 and GESTURE.size == 72
+assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20
+assert GESTURE.size == 72 and TRICON.size == 28
 
 
 class Closed(Exception):
@@ -123,11 +125,15 @@ class Frame:
         size = self.width * self.height * 4 if self.flags & PICTURE else 0
         self.picture = payload[at:at + size]
         at += size
-        self.gestures = []
-        if self.flags & GESTURES:
-            at += 4
-            self.gestures = list(GESTURE.iter_unpack(payload[at:]))
-            at += len(self.gestures) * GESTURE.size
+        last = []
+        for flag, record in (GESTURES, GESTURE), (TRICONS, TRICON):
+            count = 0
+            if self.flags & flag:
+                count, = struct.unpack_from("<I", payload, at)
+                at += 4
+            last.append([record.unpack_from(payload, at + i * record.size) for i in range(count)])
+            at += count * record.size
+        self.gestures, self.tricons = last
         assert len(payload) == at, "payload size"
 
 
@@ -162,7 +168,7 @@ class Game:
 
     def step(self, dt, flags=0, events=()):
         start = time.perf_counter()
-        flags |= STEP_GESTURES
+        flags |= STEP_GESTURES | STEP_TRICONS
         packed = STEP.pack(STEP_MAGIC, flags, len(events), 0, dt) + b"".join(EVENT.pack(*e) for e in events)
         self.socket.sendall(packed)
         if flags & STEP_QUIT:
@@ -182,9 +188,10 @@ class Game:
             payload += head + self.read(BONES.unpack(head)[4] * 48)
         picture = counts[0] * counts[1] * 4 if struct.unpack_from("<I", header, 4)[0] & PICTURE else 0
         payload += self.read(fixed - entities + picture)
-        if struct.unpack_from("<I", header, 4)[0] & GESTURES:
-            count = self.read(4)
-            payload += count + self.read(struct.unpack("<I", count)[0] * GESTURE.size)
+        for flag, record in (GESTURES, GESTURE), (TRICONS, TRICON):
+            if struct.unpack_from("<I", header, 4)[0] & flag:
+                count = self.read(4)
+                payload += count + self.read(struct.unpack("<I", count)[0] * record.size)
         return Frame(header, bytes(payload), time.perf_counter() - start)
 
 

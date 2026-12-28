@@ -21,6 +21,7 @@ struct Packet
 	std::vector<wire::Ring>   rings;
 	std::vector<wire::Glow>   glows;
 	std::vector<wire::Gesture> gestures;
+	std::vector<wire::Tricon> tricons;
 };
 
 // Whether the other end is still there.

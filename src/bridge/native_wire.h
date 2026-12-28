@@ -28,6 +28,7 @@ enum StepFlags : uint32_t
 	kStepPicture = 1, // Draw the game's own picture as well, and send it.
 	kStepQuit = 2,    // Close the game. There is no reply.
 	kStepGestures = 4, // Append what the Gesture records are for.
+	kStepTricons = 8,  // Append the Tricon records.
 };
 
 struct Step
@@ -151,6 +152,16 @@ struct Gesture
 	float    above[3];   // The centre of the collar or seed, and the pixels for a unit of its mesh.
 };
 
+// A symbol at the hand that says what the camera is doing: moving, zooming, tilting or turning.
+struct Tricon
+{
+	uint32_t frame;          // Of the sheet data\textures\atmos.raw, from the top left,
+	uint32_t frames_per_row; // with so many in a row.
+	float    x, y, size;     // Its middle and how wide it is, in pixels of the game's picture.
+	float    angle;          // As the game's sprite has it, in radians.
+	uint32_t colour;         // ARGB
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -161,6 +172,7 @@ enum PresentFlags : uint32_t
 	// kStepPicture. Not for subtitles, prompts, the cinematic bars or the hand.
 	kPresentPictureOnly = 8,
 	kPresentGestures = 16, // Gesture records follow, because of kStepGestures.
+	kPresentTricons = 32,  // Tricon records follow, because of kStepTricons.
 };
 
 struct Present
@@ -190,13 +202,14 @@ struct Present
 
 // Payload order: Alias[], Entity[], uint32_t removed ids[], Bones[], Mist[], Line[],
 // Prompt[], Ring[], Glow[], and with kPresentPicture width * height * 4 bytes of RGBA8,
-// from the top down. With kPresentGestures a uint32_t count and as many Gesture come last.
+// from the top down. Then with kPresentGestures a uint32_t count and as many Gesture, and
+// with kPresentTricons a uint32_t count and as many Tricon.
 
 #pragma pack(pop)
 
 static_assert(sizeof(Step) == 24 && sizeof(Event) == 20 && sizeof(Entity) == 84);
 static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
 static_assert(sizeof(Line) == 520 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
-static_assert(sizeof(Gesture) == 72);
+static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire
