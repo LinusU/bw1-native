@@ -6,6 +6,7 @@
 #include <assert.h>
 #undef static_assert
 #include "bridge.h"
+#include "check.h"
 #include "frame_replay.h"
 #include "gpu.h"
 #include "headless.h"
@@ -358,6 +359,9 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	}
 
 	Snapshot(p);
+#ifdef BW1_BRIDGE_CHECK
+	Check(p);
+#endif
 	s.enteredGame |= (head.flags & wire::kPresentInGame) != 0;
 	head.entity_count = p.entities.size();
 	head.removed_count = p.removed.size();

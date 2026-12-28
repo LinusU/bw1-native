@@ -76,6 +76,31 @@ if(BW1_SANITIZE)
 endif()
 
 option(BW1_UNREAL_BRIDGE "Enable the native Unreal frame bridge" OFF)
+option(BW1_BRIDGE_CHECK "Compare what the game draws with what the bridge sends (slow)" OFF)
+if(BW1_UNREAL_BRIDGE AND BW1_BRIDGE_CHECK)
+  # Every mesh ends up in one of LH3DPrimitive's functions, some of them after a detour through
+  # the Z sorter. Only this build's copies report it.
+  foreach(unit LH3DPrimitive LH3DObject)
+    set(original ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development/${unit}.cpp)
+    set(checked ${CMAKE_BINARY_DIR}/generated/${unit}.cpp)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${original})
+    file(READ ${original} source)
+    string(REGEX REPLACE
+      "(\nvoid [_a-z ]*LH3DPrimitive::Draw(Lit|Complex|Froz|Snow|EnvMap|RefMap|CutByPlane|WithVertical|Unclipped|InBuild|SpecialLight|Unlit|Cage|VolLight|LightMap|[(])[^{]*{)"
+      "\\1\nbw1::bridge::Drew(this);" source "${source}")
+    string(REPLACE "\nvoid LH3DMeshedObject::AddDrawing()\n{"
+      "\nvoid LH3DMeshedObject::AddDrawing()\n{\nbw1::bridge::Queued(this);" source "${source}")
+    file(CONFIGURE OUTPUT ${checked} CONTENT "#include <check.h>\n@source@" @ONLY)
+    set_property(SOURCE ${checked} APPEND PROPERTY INCLUDE_DIRECTORIES
+      ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development ${CMAKE_SOURCE_DIR}/src/bridge)
+    foreach(lib ${BW1_UNIT_LIBS})
+      if(${original} IN_LIST BW1_UNITS_${lib})
+        list(REMOVE_ITEM BW1_UNITS_${lib} ${original})
+        list(APPEND BW1_UNITS_${lib} ${checked})
+      endif()
+    endforeach()
+  endforeach()
+endif()
 
 # What the compiler launcher consists of.
 set(BW1_LAUNCHER_FILES ${CMAKE_SOURCE_DIR}/tools/x87_single.py ${CMAKE_SOURCE_DIR}/tools/float_orders.json)
@@ -153,8 +178,12 @@ if(BW1_UNREAL_BRIDGE)
   target_sources(bw1_compat PRIVATE src/bridge/bridge.cpp src/bridge/scene.cpp src/bridge/world.cpp)
   target_include_directories(bw1_compat PRIVATE compat/src src/bridge)
   target_compile_definitions(bw1_compat PRIVATE BW1_UNREAL_BRIDGE=1)
+  if(BW1_BRIDGE_CHECK)
+    target_sources(bw1_compat PRIVATE src/bridge/check.cpp)
+    target_compile_definitions(bw1_compat PRIVATE BW1_BRIDGE_CHECK=1)
+  endif()
   # They include the game's headers, which need the min and max macros.
-  set_source_files_properties(src/bridge/scene.cpp src/bridge/world.cpp PROPERTIES
+  set_source_files_properties(src/bridge/check.cpp src/bridge/scene.cpp src/bridge/world.cpp PROPERTIES
     COMPILE_DEFINITIONS "_GOLD;_GOLD_" COMPILE_OPTIONS -UNOMINMAX)
 endif()
 # Do not let Clang turn the UTF-16 length loop into a call to the host
