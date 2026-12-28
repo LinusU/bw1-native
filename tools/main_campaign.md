@@ -52,4 +52,9 @@ Use any ID above to revisit a specific mechanic. Open the printed `index.html`.
 2. **Game state.** Both builds should have the same random numbers and game turn as the original in every frame. If they don't, the command prints the first frame that differs. Look for the cause there, since everything after it follows from that difference.
 3. **Pictures.** Inspect the camera, dialogue and game progress. Two pictures count as visually close with a normalized RGB error of 0.1 or less, and of 0.08 or less in the worst square of 16 pixels, which finds small things that are missing.
 
+The creatures' hair always looks different in the native build. The game never sets where a strand starts, so the
+original starts with whatever was in that memory. In these recordings that was a texture, whose bytes make positions
+so large that most of the ape's tuft and the tiger's whiskers are never drawn. The native game gets zeroed memory,
+where every strand falls into place. Pictures that show hair up close are therefore reported as different.
+
 See the [frame replay guide](frame_replay.md) for setup, denser captures and repeatability checks.
