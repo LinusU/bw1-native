@@ -133,6 +133,9 @@ if(BW1_UNREAL_BRIDGE)
   bw1_hook(Black/PCMain extra.h "screenWidth &= ~1;" "bw1::bridge::Screen(screenWidth, screenHeight); \\0")
   bw1_hook(Black/ScriptHighlight extra.h "(Beam)${add}" "${extra}")
   bw1_hook(Black/ShowNeeds extra.h "(object)${add}" "${extra}")
+  bw1_hook(Lionhead/LHAudio/ver7.0/LHAudioSample extra.h
+    "(QSWaveMixSetVolume[(]QMixer, ([a-z]+)->Channel, 0, 0[)];[ \t\n]*)Sleep[(]"
+    "\\1bw1::bridge::FadeOut(QMixer, \\2->Channel, ")
   bw1_hook(Lionhead/LH3DLib/development/Leash extra.h
     "void Leash::Draw[(][)]\n{" "\\0\nbw1::bridge::Rope(*this);")
   bw1_hook(Lionhead/LH3DLib/development/LH3DHair extra.h

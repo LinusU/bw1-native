@@ -22,6 +22,10 @@
 #include <vector>
 
 #include "Qmixer.h"
+#ifdef BW1_UNREAL_BRIDGE
+#include "bridge.h"
+#include "extra.h"
+#endif
 
 // Decodes an MPEG wave to interleaved 16-bit PCM and its format (qmixer_mpeg.cpp).
 bool QMixDecodeMpeg(const uint8_t* data, DWORD bytes, WAVEFORMATEX* format, std::vector<int16_t>* pcm);
@@ -99,6 +103,7 @@ struct HQMIXER__
 	std::vector<Channel>      channels;
 	std::vector<Notification> pending;
 	std::vector<float>        mixBuffer;
+	std::deque<float>         aside; // what is mixed already, of sounds that have been stopped
 
 	// Frame replays have no device. They follow the original's: a ring of one second which a thread
 	// refills every 50 ms, as does each pump and each play.
@@ -380,8 +385,12 @@ void Mix(HQMIXER__* mixer, float* out, DWORD frames)
 	std::fill(out, out + frames * kOutputChannels, 0.0f);
 	if (!mixer->active)
 	{
+		mixer->aside.clear();
 		return;
 	}
+	const size_t aside = std::min<size_t>(mixer->aside.size(), frames * kOutputChannels);
+	std::copy_n(mixer->aside.begin(), aside, out);
+	mixer->aside.erase(mixer->aside.begin(), mixer->aside.begin() + aside);
 	for (DWORD index = 0; index < mixer->channels.size(); ++index)
 	{
 		Channel& ch = mixer->channels[index];
@@ -1155,6 +1164,39 @@ MMRESULT QSWaveMixFlushChannel(HQMIXER mixer, DWORD channel, DWORD flags)
 	Notify(mixer);
 	return MMSYSERR_NOERROR;
 }
+
+#ifdef BW1_UNREAL_BRIDGE
+// Mixes the channel's next milliseconds at once, for the device to play when it comes to them. That
+// leaves the channel as it is after the wait, so the game can stop it and use it for another sound.
+void bw1::bridge::FadeOut(HQMIXER mixer, unsigned long channel, unsigned long milliseconds)
+{
+	if (!Launched())
+	{
+		return Sleep(milliseconds);
+	}
+	if (mixer == NULL)
+	{
+		return;
+	}
+	std::lock_guard<std::mutex> guard(mixer->lock);
+	Channel* ch = FindChannel(mixer, channel);
+	if (!mixer->active || ch == NULL || ch->paused || ch->queue.empty())
+	{
+		return;
+	}
+	const DWORD        frames = mixer->rate * milliseconds / 1000;
+	std::vector<float> sound(frames * kOutputChannels);
+	MixChannel(mixer, channel, sound.data(), frames);
+	if (mixer->aside.size() < sound.size())
+	{
+		mixer->aside.resize(sound.size());
+	}
+	for (size_t i = 0; i < sound.size(); ++i)
+	{
+		mixer->aside[i] += sound[i];
+	}
+}
+#endif
 
 MMRESULT QSWaveMixStopChannel(HQMIXER mixer, DWORD channel, DWORD flags)
 {

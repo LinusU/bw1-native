@@ -1,5 +1,6 @@
 #pragma once
 
+struct HQMIXER__;
 class LH3DCreature;
 class LH3DObject;
 class Leash;
@@ -19,4 +20,6 @@ void Hair(const LH3DHair& hair, unsigned long colour, float half_width);
 void Rope(Leash& rope);
 // Changes the size of the game's screen to that of BW1_BRIDGE_SCREEN=<width>x<height>, if it is set.
 void Screen(unsigned long& width, unsigned long& height);
+// Instead of the game sleeping while a sound that it stops gets quieter. In qmixer.cpp.
+void FadeOut(HQMIXER__* mixer, unsigned long channel, unsigned long milliseconds);
 } // namespace bw1::bridge
