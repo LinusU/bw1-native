@@ -84,6 +84,7 @@
 #include "Lionhead/LH3DLib/development/LH3DPrimitive.h"
 #include "Lionhead/LH3DLib/development/LH3DSubMesh.h"
 #include "Lionhead/LH3DLib/development/LH3DTech.h"
+#include "Lionhead/LH3DLib/development/LH3DTexture.h"
 #include "Lionhead/LH3DLib/development/SuperVillager.h"
 
 namespace bw1::bridge
@@ -177,7 +178,8 @@ struct Meshes
 				entries[mesh] = {i, nextKey++, mesh->SubmeshCount, mesh->submeshes};
 	}
 
-	Entry Get(Packet& p, LH3DMesh& mesh)
+	// `name` is for those that the game mixes, which look like none of their files.
+	Entry Get(Packet& p, LH3DMesh& mesh, const char* name = nullptr)
 	{
 		auto [it, added] = entries.try_emplace(&mesh);
 		auto& entry = it->second;
@@ -185,13 +187,90 @@ struct Meshes
 		if (added || entry.count != mesh.SubmeshCount || entry.submeshes != mesh.submeshes)
 		{
 			entry = {-1, nextKey++, mesh.SubmeshCount, mesh.submeshes};
-			auto        name = Signature(mesh);
-			wire::Alias alias{entry.key, static_cast<uint32_t>(name.size())};
+			auto        text = name ? name : Signature(mesh);
+			wire::Alias alias{entry.key, static_cast<uint32_t>(text.size())};
 			Append(p.aliases, &alias, sizeof(alias));
-			Append(p.aliases, name.data(), name.size());
+			Append(p.aliases, text.data(), text.size());
 			++p.header.alias_count;
 		}
 		return entry;
+	}
+};
+
+// The creatures and the hand, which the game mixes out of several files.
+struct Shapes
+{
+	struct Sent
+	{
+		float                              amounts[3];
+		std::vector<std::vector<uint16_t>> skins;
+	};
+	std::unordered_map<uint32_t, Sent> sent;
+
+	// Sends what is new about it: the amounts always, and the skins that have changed.
+	void Update(Packet& p, Meshes& meshes, const Morphable& m)
+	{
+		auto* mesh = m.meshes[MORPHABLE_MESH_MORPHED];
+		if (!mesh || m.CurrentMesh != MORPHABLE_MESH_MORPHED)
+			return;
+		std::string name = std::string("CreatureMesh_") + m.names[MORPHABLE_MESH_BASE].string;
+		for (auto& c : name)
+			if (!isalnum(static_cast<unsigned char>(c)))
+				c = '_';
+		uint32_t key = meshes.Get(p, *mesh, name.c_str()).key;
+		if (!(p.asked & wire::kStepShapes))
+			return;
+		float amounts[] = {m.MorphedEvilGood, m.MorphedThinFat, m.MorphedWeakStrong};
+		auto [it, added] = sent.try_emplace(key);
+		auto& last = it->second;
+		last.skins.resize(mesh->SkinCount);
+		auto        at = p.shapes.size();
+		wire::Shape shape{key, amounts[0], amounts[1], amounts[2], 0};
+		Append(p.shapes, &shape, sizeof(shape));
+		for (int i = 0; i < mesh->SkinCount; i++)
+		{
+			auto* texture = mesh->skins[i];
+			auto* memory = texture ? texture->GetSRamTex() : nullptr;
+			auto* pixels = memory ? memory->GetSoftSurface() : nullptr;
+			if (!pixels)
+				continue;
+			uint32_t width = memory->Format.GetWidth(), height = memory->Format.GetHeight();
+			size_t   count = size_t(width) * height;
+			auto&    skin = last.skins[i];
+			if (skin.size() == count && !memcmp(skin.data(), pixels, count * sizeof(*pixels)))
+				continue;
+			skin.assign(pixels, pixels + count);
+			Append(p.shapes, texture->id, width, height, skin, memory->Format.Type == LH3D_TEXTURE_FORMAT_555);
+			shape.skin_count++;
+		}
+		if (!added && !shape.skin_count && !memcmp(amounts, last.amounts, sizeof(amounts)))
+			return p.shapes.resize(at);
+		memcpy(last.amounts, amounts, sizeof(amounts));
+		memcpy(p.shapes.data() + at, &shape, sizeof(shape));
+		p.shape_count++;
+	}
+
+private:
+	static void Append(std::vector<uint8_t>& out, const void* bytes, size_t size)
+	{
+		bridge::Append(out, bytes, size);
+	}
+
+	static void Append(std::vector<uint8_t>& out, uint32_t id, uint32_t width, uint32_t height,
+	                   const std::vector<uint16_t>& pixels, bool opaque)
+	{
+		wire::Skin head{id, width, height};
+		Append(out, &head, sizeof(head));
+		auto at = out.size();
+		out.resize(at + pixels.size() * 4);
+		auto* to = out.data() + at;
+		int   green = LH3DTexture::g_b_use_565 ? 6 : 5;
+		auto  part = [&to](uint32_t value, int bits) { *to++ = (value & ((1 << bits) - 1)) * 255 / ((1 << bits) - 1); };
+		for (uint32_t c : pixels)
+			if (opaque)
+				part(c >> (5 + green), 5), part(c >> 5, green), part(c, 5), part(1, 1);
+			else
+				part(c >> 8, 4), part(c >> 4, 4), part(c, 4), part(c >> 12, 4);
 	}
 };
 
@@ -403,6 +482,7 @@ class Store
 public:
 	Packet* p = nullptr;
 	Meshes  meshes;
+	Shapes  shapes;
 
 	void Begin(Packet& packet)
 	{
@@ -420,6 +500,7 @@ public:
 		seen.clear();
 		entries.clear();
 		unused.clear();
+		shapes.sent.clear();
 	}
 
 	// Everything that was not visited since Begin() is gone.
@@ -571,6 +652,8 @@ public:
 		auto* mesh = g && !g->GetDontDraw() ? g->GetMesh() : nullptr;
 		if (!mesh)
 			return Hide(slot);
+		if (kind == Kind::Creature)
+			shapes.Update(*p, meshes, *static_cast<Creature&>(object).physical->Creature3d);
 		auto& entry = entries[slot];
 		if (entry.graphics != g)
 		{
@@ -978,10 +1061,11 @@ void Specials(Packet& p, GGame& game)
 }
 
 // Things that something else places. Most are not on the land's own lists meanwhile.
-void Loose(GGame& game)
+void Loose(Packet& p, GGame& game)
 {
 	if (auto* hand = VisibleHand(game))
 	{
+		store.shapes.Update(p, store.meshes, *hand);
 		store.Complex(wire::kHandId, 0, *hand->Get3DObject());
 		if (auto* held = hand->HeldObject)
 		{
@@ -1104,7 +1188,7 @@ void Scene(Packet& p, GGame& game)
 	{
 		store.Begin(p);
 		Specials(p, game);
-		Loose(game);
+		Loose(p, game);
 		Land(game);
 		store.End();
 	}

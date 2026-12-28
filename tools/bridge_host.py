@@ -34,16 +34,18 @@ ENTITY = struct.Struct("<IiIIII12f2fI")
 BONES = struct.Struct("<IiIII")
 GESTURE = struct.Struct("<IiiI14f")
 TRICON = struct.Struct("<2I4fI")
+SHAPE = struct.Struct("<I3fI")
+SKIN = struct.Struct("<3I")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
-STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS = 1, 2, 4, 8
-PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS = 1, 2, 4, 8, 16, 32
+STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES = 1, 2, 4, 8, 16
+PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES = 1, 2, 4, 8, 16, 32, 64
 MORPH, COLOUR, POSED = 1, 2, 4
 HAND, ADVISOR = 0xB0000000, 0xC0000000
 RIGID = 0.002  # How far an eye may move in the head, in metres.
 GRACE = 0.05  # A frame that takes longer than this in real time moves the clock by itself.
 
 assert PRESENT.size == 312 and ENTITY.size == 84 and STEP.size == 24 and EVENT.size == 20
-assert GESTURE.size == 72 and TRICON.size == 28
+assert GESTURE.size == 72 and TRICON.size == 28 and SHAPE.size == 20
 
 
 class Closed(Exception):
@@ -134,6 +136,20 @@ class Frame:
             last.append([record.unpack_from(payload, at + i * record.size) for i in range(count)])
             at += count * record.size
         self.gestures, self.tricons = last
+        self.shapes = []
+        if self.flags & SHAPES:
+            count, = struct.unpack_from("<I", payload, at)
+            at += 4
+            for _ in range(count):
+                *shape, skins = SHAPE.unpack_from(payload, at)
+                at += SHAPE.size
+                changed = {}
+                for _ in range(skins):
+                    id, width, height = SKIN.unpack_from(payload, at)
+                    at += SKIN.size
+                    changed[id] = width, height, payload[at:at + width * height * 4]
+                    at += width * height * 4
+                self.shapes.append((*shape, changed))
         assert len(payload) == at, "payload size"
 
 
@@ -168,7 +184,7 @@ class Game:
 
     def step(self, dt, flags=0, events=()):
         start = time.perf_counter()
-        flags |= STEP_GESTURES | STEP_TRICONS
+        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES
         packed = STEP.pack(STEP_MAGIC, flags, len(events), 0, dt) + b"".join(EVENT.pack(*e) for e in events)
         self.socket.sendall(packed)
         if flags & STEP_QUIT:
@@ -192,6 +208,16 @@ class Game:
             if struct.unpack_from("<I", header, 4)[0] & flag:
                 count = self.read(4)
                 payload += count + self.read(struct.unpack("<I", count)[0] * record.size)
+        if struct.unpack_from("<I", header, 4)[0] & SHAPES:
+            count = self.read(4)
+            payload += count
+            for _ in range(struct.unpack("<I", count)[0]):
+                head = self.read(SHAPE.size)
+                payload += head
+                for _ in range(SHAPE.unpack(head)[4]):
+                    head = self.read(SKIN.size)
+                    _, width, height = SKIN.unpack(head)
+                    payload += head + self.read(width * height * 4)
         return Frame(header, bytes(payload), time.perf_counter() - start)
 
 
@@ -201,6 +227,7 @@ class Scene:
     def __init__(self):
         self.entities = {}
         self.aliases = {}
+        self.shapes = {}  # By mesh key: the amounts and the skins.
         self.parts = set()
         self.eyes = {}
         self.eye_error = 0
@@ -217,7 +244,15 @@ class Scene:
             self.entities.clear()
             self.parts.clear()
             self.eyes.clear()
+            self.shapes.clear()
         self.aliases.update(frame.aliases)
+        for key, *amounts, skins in frame.shapes:
+            if not self.aliases.get(key, b"").startswith(b"CreatureMesh_"):
+                self.fail(frame, "shape of a mesh that is not mixed", self.aliases.get(key))
+            old = self.shapes.get(key, (None, {}))
+            if old == (amounts, {**old[1], **skins}):
+                self.fail(frame, "shape sent without a change", key)
+            self.shapes[key] = amounts, {**old[1], **skins}
         ids = {e.id for e in frame.entities}
         if len(ids) != len(frame.entities):
             self.fail(frame, "an entity twice in a frame")
@@ -240,6 +275,8 @@ class Scene:
             if e.owner:
                 self.parts.add(e.id)
         for id, (mesh, key, flags, matrices) in frame.bones.items():
+            if self.aliases.get(key, b"").startswith(b"CreatureMesh_") and key not in self.shapes:
+                self.fail(frame, "bones of a mixed mesh without its shape", hex(id))
             if not math.isfinite(sum(matrices)):
                 self.fail(frame, "bones not finite", hex(id))
             if id >= HAND:

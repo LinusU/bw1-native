@@ -29,6 +29,7 @@ enum StepFlags : uint32_t
 	kStepQuit = 2,    // Close the game. There is no reply.
 	kStepGestures = 4, // Append what the Gesture records are for.
 	kStepTricons = 8,  // Append the Tricon records.
+	kStepShapes = 16,  // Append the Shape records.
 };
 
 struct Step
@@ -102,6 +103,8 @@ struct Alias
 {
 	uint32_t mesh_key;
 	uint32_t bytes; // Followed by this many of its bw1_formats::Mesh::signature(), without a NUL.
+	                // A creature or the hand has the name of its base file instead, as in
+	                // CreatureMesh_C_Sheep_Base, and a key of its own.
 };
 
 struct Mist
@@ -162,6 +165,24 @@ struct Tricon
 	uint32_t colour;         // ARGB
 };
 
+// How the game has mixed a creature or the player's hand out of its files: when it is first
+// used, and whenever that changes.
+struct Shape
+{
+	uint32_t mesh_key;    // Of the mesh its Bones name.
+	float    evil_good;   // -1 is all evil, thin or weak; 1 is all good, fat or strong.
+	float    thin_fat;
+	float    weak_strong;
+	uint32_t skin_count;  // Followed by as many Skin.
+};
+
+// What its body looks like by now: tattoos, bruises and cuts are painted in.
+struct Skin
+{
+	uint32_t id;            // Of the skin, in the file of the mesh.
+	uint32_t width, height; // Followed by width * height * 4 bytes of RGBA8, from the top down.
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -173,6 +194,7 @@ enum PresentFlags : uint32_t
 	kPresentPictureOnly = 8,
 	kPresentGestures = 16, // Gesture records follow, because of kStepGestures.
 	kPresentTricons = 32,  // Tricon records follow, because of kStepTricons.
+	kPresentShapes = 64,   // Shape records follow, because of kStepShapes.
 };
 
 struct Present
@@ -203,7 +225,8 @@ struct Present
 // Payload order: Alias[], Entity[], uint32_t removed ids[], Bones[], Mist[], Line[],
 // Prompt[], Ring[], Glow[], and with kPresentPicture width * height * 4 bytes of RGBA8,
 // from the top down. Then with kPresentGestures a uint32_t count and as many Gesture, and
-// with kPresentTricons a uint32_t count and as many Tricon.
+// with kPresentTricons a uint32_t count and as many Tricon, and with kPresentShapes a
+// uint32_t count and as many Shape.
 
 #pragma pack(pop)
 
@@ -211,5 +234,6 @@ static_assert(sizeof(Step) == 24 && sizeof(Event) == 20 && sizeof(Entity) == 84)
 static_assert(sizeof(Bones) == 20 && sizeof(Alias) == 8 && sizeof(Mist) == 40);
 static_assert(sizeof(Line) == 520 && sizeof(Prompt) == 296 && sizeof(Ring) == 20 && sizeof(Glow) == 12);
 static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
+static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

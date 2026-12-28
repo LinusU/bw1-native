@@ -22,6 +22,9 @@ struct Packet
 	std::vector<wire::Glow>   glows;
 	std::vector<wire::Gesture> gestures;
 	std::vector<wire::Tricon> tricons;
+	std::vector<uint8_t>      shapes;
+	uint32_t                  shape_count;
+	uint32_t                  asked; // The StepFlags of the step that this frame answers.
 };
 
 // Whether the other end is still there.
