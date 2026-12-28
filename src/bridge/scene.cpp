@@ -77,6 +77,7 @@
 #include "Lionhead/LH3DLib/development/FallingRoot.h"
 #include "Lionhead/LH3DLib/development/LH3DAnim.h"
 #include "Lionhead/LH3DLib/development/LH3DAnimatedObject.h"
+#include "Lionhead/LH3DLib/development/LH3DCitadel.h"
 #include "Lionhead/LH3DLib/development/LH3DComplexObject.h"
 #include "Lionhead/LH3DLib/development/LH3DEye.h"
 #include "Lionhead/LH3DLib/development/LH3DIsland.h"
@@ -710,6 +711,8 @@ public:
 			break;
 		case Kind::Temple: {
 			auto& temple = static_cast<CitadelHeart&>(object);
+			// What LH3DCitadel::Draw goes by, which Citadel::Process keeps at the percent built.
+			cut = std::clamp(reinterpret_cast<LH3DCitadel*>(temple.Game3dObject)->Life, 0.f, 1.f);
 			// DestructionFlashEndTime
 			if (temple.DestructionStarted && temple.DestructionTime > 21.8f)
 				cut = 0;
