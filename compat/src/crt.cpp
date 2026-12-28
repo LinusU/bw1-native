@@ -552,6 +552,81 @@ extern "C" int _snprintf(char* buffer, size_t count, const char* format, ...)
 	return n;
 }
 
+#undef fscanf
+#undef sscanf
+
+// The format for the libc, in which every integer without I64 or h is 32 bits wide.
+static std::string ScanFormat(const char* format)
+{
+	std::string out;
+	for (const char* f = format; *f; f++)
+	{
+		out += *f;
+		if (*f != '%')
+		{
+			continue;
+		}
+		if (f[1] == '%')
+		{
+			out += *++f;
+			continue;
+		}
+		for (; f[1] && strchr("*0123456789", f[1]); f++)
+		{
+			out += f[1];
+		}
+		if (strncmp(f + 1, "I64", 3) == 0)
+		{
+			out += "ll";
+			f += 3;
+		}
+		else if (f[1] == 'l' && f[2] && strchr("diuxXo", f[2]))
+		{
+			f++;
+		}
+	}
+	return out;
+}
+
+int bw1_scan(FILE* file, const char* text, const char* format, const bw1_scan_target* targets, int count)
+{
+	constexpr int MOST = 16;
+	int32_t longs[MOST];
+	void* places[MOST];
+	if (count > MOST)
+	{
+		BW1_UNIMPLEMENTED("scanf with more than 16 values");
+	}
+	for (int i = 0; i < MOST; i++)
+	{
+		places[i] = i < count ? targets[i].place : nullptr;
+		if (i < count && targets[i].type != bw1_scan_target::OTHER)
+		{
+			longs[i] = static_cast<int32_t>(*static_cast<long*>(targets[i].place));
+			places[i] = &longs[i];
+		}
+	}
+	const std::string scan = ScanFormat(format);
+	void** p = places;
+	const int found =
+		file ? fscanf(file, scan.c_str(), p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
+	                    p[12], p[13], p[14], p[15])
+			 : sscanf(text, scan.c_str(), p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
+	                    p[12], p[13], p[14], p[15]);
+	for (int i = 0; i < found; i++)
+	{
+		if (targets[i].type == bw1_scan_target::LONG)
+		{
+			*static_cast<long*>(targets[i].place) = longs[i];
+		}
+		else if (targets[i].type == bw1_scan_target::UNSIGNED_LONG)
+		{
+			*static_cast<unsigned long*>(targets[i].place) = static_cast<uint32_t>(longs[i]);
+		}
+	}
+	return found;
+}
+
 /* ---------------------------------------------------------------------------------------------
  * Access checks, floating-point classification and control
  * ------------------------------------------------------------------------------------------- */
