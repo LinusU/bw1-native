@@ -8,13 +8,13 @@
 #include "frame_replay.h"
 #include "platform.h"
 #include <SDL3/SDL_timer.h>
+#include <algorithm>
 #include <memory>
 
 extern "C"
 {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
-#include <libswscale/swscale.h>
 }
 
 struct BINK
@@ -23,7 +23,6 @@ struct BINK
 	AVCodecContext* decoder = nullptr;
 	AVPacket* packet = av_packet_alloc();
 	AVFrame* image = av_frame_alloc();
-	SwsContext* conversion = nullptr;
 	BINKSUMMARY info{};
 	uint32_t target = 1, decoded = 0;
 	// Bink keeps time in milliseconds, from a frame that was on time.
@@ -31,7 +30,6 @@ struct BINK
 
 	~BINK()
 	{
-		sws_freeContext(conversion);
 		av_frame_free(&image);
 		av_packet_free(&packet);
 		avcodec_free_context(&decoder);
@@ -154,28 +152,55 @@ extern "C" int32_t BinkWait(HBINK b)
 	return 0;
 }
 
+struct Color
+{
+	int red, green, blue;
+};
+
+// Bink's conversion: BT.601 with 15 bits after the point, each part rounded towards zero. Its MMX code,
+// unlike the other, has no limit for the brightest pixels.
+static Color ToColor(int luma, int cb, int cr)
+{
+	constexpr int ONE = 1 << 15;
+	const int light = (std::max(luma, 16) - 16) * 38154 / ONE;
+	return {
+		light + (cr - 128) * 52299 / ONE,
+		light - (cr - 128) * 26639 / ONE - (cb - 128) * 12837 / ONE,
+		light + (cb - 128) * 66101 / ONE,
+	};
+}
+
 extern "C" int32_t BinkCopyToBuffer(HBINK b, void* dest, int32_t pitch, uint32_t height, uint32_t x, uint32_t y,
                                      uint32_t flags)
 {
 	if (!dest || !b->decoded || pitch <= 0 || (uint64_t(x) + b->info.Width) * 2 > uint32_t(pitch) ||
 	    uint64_t(y) + b->info.Height > height)
 		return 1;
-	AVPixelFormat format;
+	auto* src = b->image;
+	if (src->format != AV_PIX_FMT_YUV420P && src->format != AV_PIX_FMT_YUVA420P)
+		return 1;
+	int red, green, blue; // bits for each
 	switch (flags)
 	{
-	case BINKSURFACE565: format = AV_PIX_FMT_RGB565; break;
-	case BINKSURFACE555: format = AV_PIX_FMT_RGB555; break;
-	case BINKSURFACE4444: format = AV_PIX_FMT_RGB444; break;
+	case BINKSURFACE565: red = 5, green = 6, blue = 5; break;
+	case BINKSURFACE555: red = 5, green = 5, blue = 5; break;
+	case BINKSURFACE4444: red = 4, green = 4, blue = 4; break;
 	default: return 1;
 	}
-	auto* src = b->image;
-	b->conversion = sws_getCachedContext(b->conversion, src->width, src->height, AVPixelFormat(src->format),
-	                                     b->info.Width, b->info.Height, format, SWS_POINT, nullptr, nullptr, nullptr);
-	if (!b->conversion)
-		return 1;
-	uint8_t* data[4] = {static_cast<uint8_t*>(dest) + size_t(y) * pitch + x * 2};
-	int strides[4] = {pitch};
-	return sws_scale(b->conversion, src->data, src->linesize, 0, src->height, data, strides) == int(b->info.Height) ? 0 : 1;
+	auto part = [](int value, int bits) { return std::clamp(value, 0, 255) >> (8 - bits); };
+	for (uint32_t row = 0; row < b->info.Height; ++row)
+	{
+		auto* to = reinterpret_cast<uint16_t*>(static_cast<uint8_t*>(dest) + size_t(y + row) * pitch) + x;
+		const uint8_t* luma = src->data[0] + ptrdiff_t(row) * src->linesize[0];
+		const uint8_t* cb = src->data[1] + ptrdiff_t(row / 2) * src->linesize[1];
+		const uint8_t* cr = src->data[2] + ptrdiff_t(row / 2) * src->linesize[2];
+		for (uint32_t column = 0; column < b->info.Width; ++column)
+		{
+			const Color color = ToColor(luma[column], cb[column / 2], cr[column / 2]);
+			to[column] = part(color.red, red) << (green + blue) | part(color.green, green) << blue | part(color.blue, blue);
+		}
+	}
+	return 0;
 }
 
 extern "C" void BinkGoto(HBINK b, uint32_t frame, int32_t)

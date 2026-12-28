@@ -221,7 +221,7 @@ option(BW1_MOVIES "Decode installed Bink movies when FFmpeg is available" ON)
 if(BW1_MOVIES)
   find_package(PkgConfig QUIET)
   if(PkgConfig_FOUND)
-    pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavutil libswscale)
+    pkg_check_modules(FFMPEG QUIET IMPORTED_TARGET libavformat libavcodec libavutil)
   endif()
   if(TARGET PkgConfig::FFMPEG)
     set_source_files_properties(compat/src/bink.cpp PROPERTIES

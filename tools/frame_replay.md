@@ -17,7 +17,7 @@ The reference executable is
 `../bw1-decomp/orig/BW1W120/runblack-decrypted.exe`.
 
 For movie playback, install `pkg-config` and FFmpeg development libraries
-(`libavformat`, `libavcodec`, `libavutil` and `libswscale`) before configuring
+(`libavformat`, `libavcodec` and `libavutil`) before configuring
 CMake. On macOS, `brew install pkgconf ffmpeg` provides these. For a private
 FFmpeg build, set `-DCMAKE_PREFIX_PATH=/path/to/ffmpeg/prefix`. The decoder
 and demuxer must support Bink. BW1 reads movies from the game's Data folder
