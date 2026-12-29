@@ -40,9 +40,10 @@ In one of them, also go into the temple and visit each room, above all the stati
 
 - **Fires.** `20261228-160126` at frame 7,200 is over the limit in the native build. The light of a fire flickers from
   an address in memory, which differs between all three builds.
-- **Football.** In the rebuilt x86 game a player who waits for a pass can run off to a corner of the map. The game
-  reads a height there that it never set. The original happens to find a zero, left by `MobileWallHug::MoveTo`, and the
-  native build always has one. Ours leaves something else until that function matches byte for byte.
+- **Football.** Equal in all builds since 29 December, but not for certain. When a player waits for a pass, the game
+  reads a height that it never set. The original happens to find a zero, left by `MobileWallHug::MoveTo`. Ours leaves
+  one too since upstream's #2460, but that function does not match byte for byte yet. If the replay in the rebuilt x86
+  game differs and a player runs off to a corner of the map, look there first.
 
 ## Change the maps
 
