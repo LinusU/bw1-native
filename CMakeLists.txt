@@ -135,8 +135,8 @@ if(BW1_UNREAL_BRIDGE)
     "void GInterface::ProcessFrameUpdates[(][)]\n{" "\\0\nbw1::bridge::Drawn();")
   bw1_hook(Black/InterfaceMessage extra.h
     "PlayBackStartTime = NextPlayBack[(]true, NULL[)];" "bw1::bridge::Demonstration(file); \\0"
-    "if [(]!single_record && record.RenderTime - PlayBackStartTime > time - PlayBackStartRenderTime[)][ \t\n]*{"
-    "\\0\nbw1::bridge::Demonstrate(time - PlayBackStartRenderTime);")
+    "else[ \t\n]*{[ \t\n]*file[.]Seek[(]"
+    "else { bw1::bridge::Demonstrate(time - PlayBackStartRenderTime); file.Seek(")
   bw1_hook(Black/JCMisc extra.h
     "(Boat|Cow|GrainPile|Sailor)${add}" "${extra}" "\tHand->Draw[(][)]" "\tbw1::bridge::Extra(Hand), Hand->Draw()")
   bw1_hook(Black/LandFeature extra.h "(dinosaur|object|s_worm|s_worm_hole)${add}" "${extra}")
