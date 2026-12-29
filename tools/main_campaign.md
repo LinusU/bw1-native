@@ -59,6 +59,7 @@ where every strand falls into place. Pictures that show hair up close are theref
 
 Fields of grain sway at an angle that each field takes from its own address in memory, which differs between all
 three builds. `20261226-225745` at frame 5,400 is over the limit in the x86 build for that reason alone.
+The light that a fire throws on the ground flickers from such an address too.
 
 `20261226-223734` shows a key hint at frame 4,800. The recorded Drydock names the key "Right Ctrl", while Windows and
 the native build say "Ctrl". A Drydock that names it correctly runs the original through different code, which moves

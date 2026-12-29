@@ -25,7 +25,7 @@ The first three are worth the most.
 | Map | What is there | What to try |
 |---|---|---|
 | 1 Miracles | A dispenser for each of the 34 miracles, a village, trees, animals | Tap a bubble to open its miracle, then cast it. Hold a bubble to carry it. Throw some, pour some, cast shields and hit them. |
-| 5 War | A god that the computer plays, with a creature | Win once and lose once, in two recordings. No recording has reached either ending. |
+| 5 War | A god that the computer plays, with a creature | Win once and lose once, in two recordings. |
 | 2 Creatures | A rival creature, an arena, toys, totems | Leash, stroke, slap and feed yours. Show it miracles. Win one fight, lose one. |
 | 3 Builders | Plans, a wonder, workshops, scaffolds | Join one to seven scaffolds and build. Make each kind of disciple. |
 | 4 Nine tribes | Every tribe with all its buildings | Raise the totems and watch them worship. Cast from the worship sites. Break a wonder. |
@@ -35,6 +35,14 @@ The first three are worth the most.
 | 9 Land 2 to 5 | The campaign's lands without their story | Look around, take over a village. Scroll down the list for 3 to 5. |
 
 In one of them, also go into the temple and visit each room, above all the statistics.
+
+## Known differences
+
+- **Fires.** `20261228-160126` at frame 7,200 is over the limit in the native build. The light of a fire flickers from
+  an address in memory, which differs between all three builds.
+- **Football.** In the rebuilt x86 game a player who waits for a pass can run off to a corner of the map. The game
+  reads a height there that it never set. The original happens to find a zero, left by `MobileWallHug::MoveTo`, and the
+  native build always has one. Ours leaves something else until that function matches byte for byte.
 
 ## Change the maps
 
