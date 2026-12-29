@@ -51,6 +51,7 @@ TimerState& Timers()
 }
 
 thread_local bool onDispatcher = false;
+thread_local std::pair<uint64_t, uint64_t> replayDue; // see ReplayTimerDue()
 
 void RunDispatcher()
 {
@@ -138,6 +139,8 @@ DWORD RunReplayTimers()
 		else
 			timers.events.erase(due);
 		lock.unlock();
+		const Clock::time_point following = event.due + event.period;
+		replayDue = {event.due.time_since_epoch().count(), following.time_since_epoch().count()};
 		event.callback(id, 0, event.user, 0, 0);
 	}
 }
@@ -174,6 +177,11 @@ DWORD DwordAt(const MemoryFile* file, int64_t offset)
 } // namespace
 
 // Timers
+
+std::pair<uint64_t, uint64_t> bw1::ReplayTimerDue()
+{
+	return replayDue;
+}
 
 DWORD WINAPI timeGetTime(void)
 {

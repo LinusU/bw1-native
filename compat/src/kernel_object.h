@@ -12,6 +12,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 #include <time.h>
 
@@ -118,6 +119,8 @@ void ReplayWorkerUntil(std::function<uint64_t()> due);
 // The earliest of these times, and that thread's turn. Only for the game's first thread.
 uint64_t ReplayWorkerDue();
 void RunReplayWorker();
+// When the multimedia timer whose callback is running was due in a frame replay, and when it is next.
+std::pair<uint64_t, uint64_t> ReplayTimerDue();
 // Records the exit code of the calling thread and signals its handle. Idempotent.
 void FinishCurrentThread(DWORD exitCode);
 // Finishes the calling thread and ends it. Never returns.

@@ -80,7 +80,9 @@ public:
 		kWorker,
 	};
 	// When the original next did this on such a thread, or 0 if that isn't recorded.
-	uint64_t NextMoment(uint32_t moment, Thread thread) const;
+	uint64_t NextMoment(uint32_t moment, Thread thread) const { return NextMoment(moment, thread, Nanoseconds()); }
+	// When it first did after another time.
+	uint64_t NextMoment(uint32_t moment, Thread thread, uint64_t after) const;
 	// Called where the original did this, which shows how long the calling thread had been busy. The first
 	// thread advances the clock to the recorded time, unless the game itself read the clock or presented
 	// before that. Another one, of which the kind has to be given if it is not the game's own, waits for it

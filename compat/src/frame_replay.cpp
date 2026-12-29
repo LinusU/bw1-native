@@ -173,12 +173,12 @@ uint64_t FrameReplay::ReadTickMs(const void* caller)
 	return ms;
 }
 
-uint64_t FrameReplay::NextMoment(uint32_t moment, Thread thread) const
+uint64_t FrameReplay::NextMoment(uint32_t moment, Thread thread, uint64_t after) const
 {
 	auto found = moments.find({moment, thread});
 	if (found == moments.end())
 		return 0;
-	auto next = std::upper_bound(found->second.begin(), found->second.end(), Nanoseconds());
+	auto next = std::upper_bound(found->second.begin(), found->second.end(), after);
 	return next == found->second.end() ? 0 : *next;
 }
 

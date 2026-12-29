@@ -1065,10 +1065,17 @@ void QSWaveMixPump(void)
 	{
 		return;
 	}
-	// The game pumps from a timer's callback, which the original reached a little after the timer was due.
+	// The game pumps from a timer's callback, which the original reached a little after the timer was due. It
+	// only read the clock then if a sound was playing. Waiting for the read of a later time instead would hold
+	// up the other timers, and make this one late from then on.
 	if (auto* replay = bw1::FrameReplay::Get())
 	{
-		replay->AwaitMoment(kReadByPlay, bw1::FrameReplay::kTimers);
+		const auto [due, following] = bw1::ReplayTimerDue();
+		const uint64_t read = replay->NextMoment(kReadByPlay, bw1::FrameReplay::kTimers, due);
+		if (read > replay->Nanoseconds() && read < following)
+		{
+			bw1::ReplayWorkerUntil([read] { return read; });
+		}
 	}
 	Refill(mixer);
 	Notify(mixer);
