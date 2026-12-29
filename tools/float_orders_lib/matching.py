@@ -198,14 +198,15 @@ def move_members(operand, distance):
 
     if not isinstance(operand, Operand):
         return moved(operand)
-    return Operand(moved(operand), moved(operand.brief), operand.sign)
+    return Operand(moved(operand), moved(operand.brief), operand.sign, operand.moment)
 
 
 def pair_operands(source, original, signs=None):
     """Which operand is which: the mean similarity, and the pairings that have it.
 
     Of those, the signs and the places in memory tell which are the best, then the signs that the operands have
-    themselves: a = (x1 - x) / d and b = (x - x0) / d in a * y0 + b * y1. Last come the places of the sums in them.
+    themselves: a = (x1 - x) / d and b = (x - x0) / d in a * y0 + b * y1. Last come the places of the sums in them,
+    then which operands were there first.
     """
     count = len(source)
     if count > MOST_PERMUTED:
@@ -223,6 +224,7 @@ def pair_operands(source, original, signs=None):
                 agreement(fit.pairs),
                 -wrong_signs(*own_signs(source, original, signs), fit.partners),
                 agreement(stored_places(source, original, fit.partners)),
+                -swapped(source, original, fit.partners),
             )
             for fit in ties
         ]
@@ -265,6 +267,16 @@ def stored_places(source, original, partners):
     """
     briefs = [(getattr(here, "brief", here), original[there]) for here, there in zip(source, partners)]
     return [Likeness(0, places(here), places(getattr(there, "brief", there)), 0) for here, there in briefs]
+
+
+def swapped(source, original, partners):
+    """How many pairs of operands came in another order than their partners."""
+    moments = [
+        [getattr(operand, "moment", None) for operand in (here, original[there])]
+        for here, there in zip(source, partners)
+    ]
+    known = [pair for pair in moments if None not in pair]
+    return sum((a - c) * (b - d) < 0 for (a, b), (c, d) in itertools.combinations(known, 2))
 
 
 def pair_greedily(similarities):

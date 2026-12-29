@@ -210,7 +210,7 @@ class FunctionReader:
             if not self.merge_blocks(*self.read_blocks()):
                 break
         self.roots += [value for value in self.values.values() if value.operation != LEAF]
-        found = sorted(chains(self.roots), key=lambda chain: chain.node.serial)
+        found = sorted(chains(self.roots, self.moments), key=lambda chain: chain.node.serial)
         sums = [
             SourceChain(
                 *chain[:3],
@@ -232,8 +232,10 @@ class FunctionReader:
         self.integers = {}  # the numbers that were loaded as integers, to copy them
         self.roots = []
         self.calls = {}  # of functions that return all bits, by the serial number of the result
+        self.moments = []  # see chains()
         starts, ends = {}, {}
         for name, lines in self.blocks:
+            self.moments.append(next(Node.serials))
             before = next((block for block in ends if name in self.successors[block]), None)
             self.memory = {} if before is None else dict(ends[before])
             apply_merged(self.memory, self.merged[name], Pointer.merged_leaf)
@@ -332,6 +334,7 @@ class FunctionReader:
 
     def forget(self, call):
         """What a function may write to: the variables it gets a pointer to, and all that is not on the stack."""
+        self.moments.append(next(Node.serials))
         for value in re.findall(VALUE, call):
             if value in self.pointers and self.pointers[value].on_stack:
                 self.forget_object(self.pointers[value].base)

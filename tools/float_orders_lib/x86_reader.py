@@ -7,6 +7,7 @@ A sine and its like leaves a number with all bits in the FPU. MSVC uses that in 
 the float that it stored first. A function that returns such a number leaves it in the FPU as well, so its
 callers have the same choice.
 """
+import math
 import re
 import struct
 from typing import NamedTuple
@@ -160,7 +161,7 @@ class FunctionReader:
                 break
         found = [
             OriginalChain(kind, operands, signs, normalized(plain(tree)), node.place)
-            for kind, operands, signs, tree, node in chains(self.roots)
+            for kind, operands, signs, tree, node in chains(self.roots, self.moments)
         ]
         sines = [
             OriginalSine(*sine, self.signatures[sine], frozenset(uses)) for sine, uses in sorted(self.uses.items())
@@ -170,8 +171,10 @@ class FunctionReader:
     def read_blocks(self, order):
         """Reads each block once. Returns what is known at the start of each, as signatures, and at the end."""
         self.roots = []
+        self.moments = []  # see chains()
         starts, ends = {}, {}
         for block in order:
+            self.moments.append(next(Node.serials))
             self.state = self.start_of_block(block, ends)
             starts[block] = (
                 dict(self.state.registers),
@@ -274,11 +277,18 @@ class FunctionReader:
     def number(self, index):
         """The number in st(index). What is not known to be there is the result of a call."""
         while len(self.state.fpu) <= index:
-            self.state.fpu.append(leaf("call"))
+            self.state.fpu.append(self.missing())
         return self.state.fpu[index]
 
+    def missing(self):
+        """The number below those that are known: the result of the last call, unless one of them is."""
+        result = leaf("call")
+        if any("call" in number.signature() for number in self.state.fpu):
+            result.latest = math.inf
+        return result
+
     def pop(self):
-        return self.state.fpu.pop(0) if self.state.fpu else leaf("call")
+        return self.state.fpu.pop(0) if self.state.fpu else self.missing()
 
     def push(self, value):
         self.state.fpu.insert(0, value)
@@ -357,7 +367,7 @@ class FunctionReader:
             other = self.number(index)
             self.state.fpu[index], self.state.fpu[0] = self.state.fpu[0], other
         elif name == "fchs":
-            self.state.fpu[:1] = [Node(NEGATION, self.number(0), place=address) if self.state.fpu else leaf("call")]
+            self.state.fpu[:1] = [Node(NEGATION, self.number(0), place=address) if self.state.fpu else self.missing()]
         elif name in FUNCTIONS:
             self.state.fpu[:1] = [self.sine(FUNCTIONS[name], self.number(0), place=address)]
         elif name == "fptan":  # it leaves a 1.0 above the result
@@ -439,6 +449,7 @@ class FunctionReader:
         elif match := INTRINSIC.match(name):
             self.read_function(match[1], instruction.address)
         else:
+            self.moments.append(next(Node.serials))
             self.pop_arguments(target, following)
             # The function may write to all memory but the variables that nobody else knows of.
             self.state.memory = {

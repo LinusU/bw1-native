@@ -172,6 +172,14 @@ class MatchingTest(unittest.TestCase):
         original = [Operand("S(+s@4 +s@8)", "m+4"), Operand("S(+s@4 +s@8)", "m+0"), Operand("S(+s@4 +s@8)", "m+fffffffc")]
         self.assertEqual(pair_operands(source, original)[1], [(2, 1, 0)])
 
+    def test_operands_that_look_the_same_are_told_apart_by_which_was_there_first(self):
+        """The compilers do not move a call or what depends on the way past a call."""
+        source = [Operand("u", "u", moment=3), Operand("u", "u", moment=1), "a0"]
+        original = [Operand("u", "u", moment=5), Operand("u", "u", moment=8), "a0"]
+        self.assertEqual(pair_operands(source, original)[1], [(1, 0, 2)])
+        original[0] = Operand("u", "u")  # it is not known when that was there
+        self.assertEqual(len(pair_operands(source, original)[1]), 2)
+
     def test_more_operands_than_can_be_permuted(self):
         names = [f"m+{offset:x}" for offset in range(0, 36, 4)]
         _, pairings = pair_operands(names, names[::-1])
@@ -504,6 +512,30 @@ define float @f(double noundef %0) #0 !dbg !5 {
             "c3"
         )
         self.assertEqual([chain.operands for chain in chains], [["u", "a4", "a8"]])
+
+    def test_which_operand_was_there_first(self):
+        code = Code(bytes.fromhex(
+            "56578bf1"  # push esi; push edi; mov esi, ecx
+            "e80d000000"  # call g
+            "e808000000"  # call g
+            "dec1"  # faddp st(1)
+            "d84608"  # fadd [esi + 8]
+            "5f5ec3"  # pop edi; pop esi; ret
+            "c3"  # g
+        ))
+        code.functions[0x401016] = Symbol(0x401016, "g", 1)
+        operands = self.read_operands(code, returning={"g"})
+        moments = [operand.moment for operand in operands if operand == "call"]
+        self.assertEqual((len(moments), len(set(moments))), (2, 2))
+        # Nobody knows whether a virtual function returns a number. The last number must be of the last call.
+        virtual = "8b06ff10"  # mov eax, [esi]; call [eax]
+        operands = self.read_operands(Code(bytes.fromhex("568bf1" + virtual * 2 + "dec1" "d84608" "5ec3")))
+        self.assertEqual([operand.moment is None for operand in operands if operand == "call"], [True, False])
+
+    def read_operands(self, code, returning=frozenset()):
+        (chain,), _ = MachineReader(code, 0x401000, returning).read()
+        self.assertEqual(sorted(chain.operands), ["call", "call", "m+8"])
+        return chain.operands
 
     def test_tangent_leaves_a_one(self):
         chains, sines = self.read_original(

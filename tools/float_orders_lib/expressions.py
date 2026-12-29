@@ -13,6 +13,7 @@ not in which order, because the order is what differs:
   S(+x -y), P(x y)  a sum and a product of three operands or more, or of two
   (x/y), sin(x)     a division and a function
 """
+import bisect
 import itertools
 import math
 import zlib
@@ -31,28 +32,35 @@ LONGEST_SIGNATURE = 500
 class Operand(str):
     """An operand's signature. The brief one says where a sum is in memory, and not what it is made of.
 
-    Neither tells x - y from y - x, but `sign` does: it is 1 for the one and -1 for the other.
+    Neither tells x - y from y - x, but `sign` does: it is 1 for the one and -1 for the other. `moment` tells
+    which operand was there first, or is None: see chains().
     """
 
-    def __new__(cls, signature, brief, sign=1):
+    def __new__(cls, signature, brief, sign=1, moment=None):
         operand = super().__new__(cls, signature)
         operand.brief = brief
         operand.sign = sign
+        operand.moment = moment
         return operand
 
     @classmethod
-    def of(cls, node):
+    def of(cls, node, moments=()):
         stored = node.home and node.operation in ("+", "-")
-        return cls(node.signature(), node.home if stored else node.brief(), node.signed()[0])
+        brief = node.home if stored else node.brief()
+        moment = None if node.latest == math.inf else bisect.bisect(moments, node.latest)
+        return cls(node.signature(), brief, node.signed()[0], moment)
 
     def __getnewargs__(self):
-        return str(self), self.brief, self.sign
+        return str(self), self.brief, self.sign, self.moment
 
 
 class Node:
     """A value: `operation` is one of + - * /, one of the names above, or the name of a function."""
 
-    __slots__ = ("operation", "left", "right", "place", "serial", "stores", "home", "uses", "returned", "ways", "text", "short", "both")
+    __slots__ = (
+        "operation", "left", "right", "place", "serial", "latest", "stores", "home", "uses", "returned", "ways",
+        "text", "short", "both",
+    )
     serials = itertools.count()
 
     def __init__(self, operation, left=None, right=None, place=None):
@@ -61,6 +69,8 @@ class Node:
         self.right = right
         self.place = place  # where it is computed: a source location, or the address of the instruction
         self.serial = next(Node.serials)  # operands have a lower number than what is made of them
+        # The number of the last value from elsewhere that it is made of, or infinity if that is not known.
+        self.latest = max((node.latest for node in (left, right) if node), default=self.serial)
         self.stores = 0  # how many stores there are for others to see
         self.home = None  # the signature of the first place in memory that it was stored to
         self.uses = 0
@@ -152,6 +162,10 @@ def shortened(text):
 def leaf(signature):
     node = Node(LEAF)
     node.text = signature
+    if signature[0] in "ac" and signature != "call":
+        node.latest = 0  # arguments and constants are there from the beginning
+    elif signature.startswith("s@"):
+        node.latest = math.inf  # nobody knows when it was stored
     return node
 
 
@@ -217,8 +231,12 @@ def reachable(roots):
     return list(nodes.values())
 
 
-def chains(roots):
-    """Every chain that these nodes are made of, the last one first. Counts the uses of all of them."""
+def chains(roots, moments=()):
+    """Every chain that these nodes are made of, the last one first. Counts the uses of all of them.
+
+    `moments` has the serial numbers at each call and at the start of each block. The compilers do not move a
+    value from elsewhere past those, so of two operands the same one comes first on both sides.
+    """
     nodes = reachable(roots)
     for node in nodes:
         node.uses = node.stores
@@ -243,10 +261,10 @@ def chains(roots):
             continue
         if node.operation == "*":
             operands, tree = product_operands(node)
-            chain = Chain("P", [Operand.of(n) for n in operands], [1] * len(operands), tree, node)
+            chain = Chain("P", [Operand.of(n, moments) for n in operands], [1] * len(operands), tree, node)
         else:
             operands, tree = sum_operands(node)
-            chain = Chain("S", [Operand.of(n) for _, n in operands], [sign for sign, _ in operands], tree, node)
+            chain = Chain("S", [Operand.of(n, moments) for _, n in operands], [sign for sign, _ in operands], tree, node)
         mark(tree)
         if len(operands) > 2:
             found.append(chain)
