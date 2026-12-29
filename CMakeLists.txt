@@ -235,6 +235,10 @@ foreach(lib ${BW1_UNIT_LIBS})
   endif()
   target_compile_definitions(bw1_${lib} PRIVATE
     rand=rand_${module} srand=srand_${module} qsort=bw1_qsort bsearch=bw1_bsearch)
+  # The game reads locals that it never set, such as the y of the direction in which a villager flees. The
+  # original finds old pointers and small integers there, which are next to zero as floats. Native stack data
+  # can be anything, which also changes from run to run.
+  target_compile_options(bw1_${lib} PRIVATE -ftrivial-auto-var-init=zero)
   # The original computes doubles with single precision.
   set_target_properties(bw1_${lib} PROPERTIES
     C_COMPILER_LAUNCHER "${BW1_PYTHON};${CMAKE_SOURCE_DIR}/tools/x87_single.py"
@@ -272,12 +276,6 @@ set_property(SOURCE
   ${BW1_DECOMP_DIR}/src/Lionhead/LHMultiplayer/ver4.0/LHMail.cpp
   ${BW1_DECOMP_DIR}/src/Lionhead/LHMultiplayer/ver4.0/LHPOP3.cpp
   APPEND PROPERTY COMPILE_OPTIONS -include ${CMAKE_SOURCE_DIR}/compat/include/bw1_game_clock.h)
-
-# DrawSea reuses the previous scanline's endpoints for rays parallel to the
-# sea. On the first scanline the empty LHPoint constructor leaves stack data
-# in both endpoints, changing the water texture at the horizon across runs.
-set_property(SOURCE ${BW1_DECOMP_DIR}/src/Lionhead/LH3DLib/development/LH3DWater.cpp
-  APPEND PROPERTY COMPILE_OPTIONS -ftrivial-auto-var-init=zero)
 
 # --- Native implementations kept in the fork (game logic upstream has not decompiled yet) --------
 file(GLOB_RECURSE BW1_FORK_NATIVE_SOURCES CONFIGURE_DEPENDS ${BW1_DECOMP_DIR}/native/*.cpp ${BW1_DECOMP_DIR}/native/*.c)
