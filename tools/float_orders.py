@@ -11,15 +11,17 @@ also for each place where an inline function went. So the order is read from the
 2. units.py compiles the sources once more, for the original's processor, and ir_reader.py reads the same from
    the IR, with the place of each operation in the sources. Static functions without code of their own in the
    executable were inlined, so they are here as well.
-3. matching.py and sines.py pair the two by function, name of variable, offset and constant. constants.py finds
-   the constants that MSVC gave another value than clang does, and those it merged with others.
+3. overloads.py finds the functions in both. matching.py and sines.py pair what they compute by name of
+   variable, offset and constant. constants.py finds the constants that MSVC gave another value than clang does,
+   and those it merged with others.
 4. table.py writes the orders by those places.
 
 A place is a line and column, so the table has to be made again when the sources change. An expression that
 is not in it is compiled in the order of the sources. The build is only asked for its commands, and does not
 have to be up to date.
 
-Usage: float_orders.py BUILD_DIR [-o OUT.json]. Needs pefile and capstone (.venv), and LLVM's opt."""
+Usage: float_orders.py BUILD_DIR [-o OUT.json]. Needs pefile and capstone (.venv), LLVM's opt and,
+beside it, its demanglers."""
 import argparse
 import contextlib
 import pickle
@@ -35,6 +37,7 @@ from float_orders_lib.ir_reader import read_unit
 from float_orders_lib.matching import place_chains
 from float_orders_lib.names import original_name
 from float_orders_lib.original import read_original
+from float_orders_lib.overloads import find_originals
 from float_orders_lib.sines import place_sines
 from float_orders_lib.table import returning_names, write_table
 from float_orders_lib.units import compile_units, decomp_folder
@@ -91,6 +94,7 @@ def main():
         if args.keep:
             (args.keep / "original.pickle").write_bytes(pickle.dumps((originals, returning)))
             (args.keep / "sources.pickle").write_bytes(pickle.dumps(units))
+    originals = find_originals(units, originals, args.opt.parent)
     placements = place_chains(units, originals)
     print("Chains:", summary(Counter(placement.status for placement in placements)))
     sines, counts = place_sines(units, originals)

@@ -20,6 +20,7 @@ from float_orders_lib.matching import (
 )
 from float_orders_lib.names import original_name, original_object, source_name, source_object
 from float_orders_lib.original import OriginalCall
+from float_orders_lib.overloads import signature
 from float_orders_lib.parts import Operation, parts
 from float_orders_lib.places import inlined_copies, own_key, place_key, source_file
 from float_orders_lib.sines import OriginalUse, pair_sines
@@ -67,9 +68,23 @@ class NameTest(unittest.TestCase):
             self.assertEqual(original_name(original), name)
             self.assertEqual(source_name(source), name)
 
+    def test_overloads_have_the_same_signature_on_both_sides(self):
+        for original, source in {
+            "public: void __fastcall LHMatrix::TransformVector(struct LHPoint &, struct LHPoint const &) const":
+                "LHMatrix::TransformVector(LHPoint&, LHPoint const&) const",
+            "public: static unsigned int __cdecl Hug<1>::Move(class MobileWallHug *, bool (__cdecl *)(int))":
+                "Hug<true>::Move(MobileWallHug*, bool (*)(int))",
+            "public: struct LHPoint __thiscall Slider<unsigned long, float>::Get(void)":
+                "Slider<unsigned long, float>::Get()",
+        }.items():
+            self.assertEqual(signature(original), signature(source))
+        self.assertNotEqual(signature("LHMatrix::TransformVector(LHPoint&) const"),
+                            signature("LHMatrix::TransformVector(LHPoint&, LHPoint const&) const"))
+
     def test_template_arguments_are_left_out(self):
         self.assertEqual(source_name("_ZN8GJVectorI7LHPointE3AddERKS0_"), "GJVector::Add")
         self.assertEqual(source_name("_Z19DrawHandGlowOnWater7LHPointm"), "DrawHandGlowOnWater")
+        self.assertEqual(source_name("_ZN3HugILb1EE4MoveEP3Hug"), "Hug::Move")
 
     def test_objects(self):
         self.assertEqual(original_object("?g_camera@@3PAVGCamera@@A"), "g_camera")

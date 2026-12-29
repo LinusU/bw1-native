@@ -1,7 +1,7 @@
 """Names of functions that are the same on both sides.
 
 MSVC and clang mangle differently, and only MSVC's result type is part of the name. Both are reduced to
-Class::name, without the parameters, so overloads share a name and are told apart by what they compute.
+Class::name, without the parameters, so overloads share a name: see overloads.py.
 """
 import re
 
@@ -54,6 +54,9 @@ def after_template_arguments(mangled, position):
     """Where the template arguments that start at `position` end."""
     depth = 0
     while position < len(mangled):
+        if match := re.match(r"L[a-z]n?\d+E", mangled[position:]):  # a number
+            position += match.end()
+            continue
         if match := re.match(r"\d+", mangled[position:]):
             position += match.end() + int(match[0])
             continue

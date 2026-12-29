@@ -1,11 +1,11 @@
 """Finds how the original keeps the result of every sine and the like: with all bits, or stored as a float."""
-from collections import Counter, defaultdict
+from collections import Counter
 from typing import NamedTuple
 
 from .alignment import align, nearest_twin, similarity, unmistakable
 from .expressions import NEGATED_SINE
 from .matching import callable_names, owners
-from .names import original_name, source_name
+from .names import original_name
 from .original import OriginalCall
 from .places import own_key
 from .x86_reader import RETURNED, STORED, USED
@@ -82,10 +82,6 @@ def pair_sines(sines, names, originals):
 
 def place_sines(units, originals):
     """How each function's sines are kept, by their places: {function: {key: use}}, and how many of each there are."""
-    candidates = defaultdict(list)
-    for original in originals:
-        if original.sines:
-            candidates[original_name(original.name)].append(original)
     owned = owners(units, lambda function: [{sine.place} for sine in function.sines])
     table = {}
     counts = Counter()
@@ -95,7 +91,7 @@ def place_sines(units, originals):
             if not function.sines or function.name in seen:
                 continue
             seen.add(function.name)
-            found = candidates.get(source_name(function.name))
+            found = [original for original in originals[function.name] if original.sines]
             if not found:
                 counts["no function"] += len(function.sines)
                 continue
@@ -109,7 +105,7 @@ def place_function(sines, candidates, owned, counts):
     """The uses of one function's sines by their keys, from the original's functions of its name."""
     names = [set().union(*callable_names({sine.place}, owned).values()) for sine in sines]
     lists = [original_uses(candidate) for candidate in candidates]
-    if len(candidates) == 1:  # overloads are told apart by their sines alone
+    if len(candidates) == 1:  # others are told apart by their sines alone
         lists[0] = sorted(lists[0] + candidates[0].calls, key=by_address)
     alignments = [(*pair_sines(sines, names, originals), originals) for originals in lists]
     _, pairs, originals = max(alignments, key=lambda alignment: alignment[0])

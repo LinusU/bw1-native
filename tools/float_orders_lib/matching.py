@@ -11,7 +11,7 @@ from typing import NamedTuple
 
 from .alignment import VARIABLE_SIZE, align, nearest_twin, places, similarity
 from .expressions import Operand, normalized, renumbered
-from .names import original_name, source_name
+from .names import source_name
 from .original import OriginalCall
 from .parts import Operation
 from .places import inlined_copies, own_key
@@ -388,12 +388,10 @@ def callable_names(places, owned):
 
 
 def place_chains(units, originals):
-    """The placement of every chain. An inline function that several units have is taken from the first."""
-    candidates = defaultdict(list)
-    for original in originals:
-        if original.chains:
-            items = sorted([*original.chains, *original.calls], key=lambda item: item.address)
-            candidates[original_name(original.name)].append(items)
+    """The placement of every chain, with what find_originals() returns.
+
+    An inline function that several units have is taken from the first.
+    """
     owned = owners(units, lambda function: [chain.places for chain in function.chains])
     placements = []
     seen = set()
@@ -402,7 +400,11 @@ def place_chains(units, originals):
             if function.chains and function.name not in seen:
                 seen.add(function.name)
                 expressions = [Expression(chain, callable_names(chain.places, owned)) for chain in function.chains]
-                found = candidates.get(source_name(function.name))
+                found = [
+                    sorted([*original.chains, *original.calls], key=lambda item: item.address)
+                    for original in originals[function.name]
+                    if original.chains
+                ]
                 placed = place_function(function.name, expressions, found)
                 placements += [p._replace(sites=chain.sites) for p, chain in zip(placed, function.chains)]
     return placements
