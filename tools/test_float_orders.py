@@ -256,7 +256,7 @@ class TableTest(unittest.TestCase):
         placements = [Placement("f", places, SAME if order else NO_CHAIN, order) for order in orders]
         functions, _ = order_tables(placements)
         key = "Black/Camera.cpp:100:9"
-        self.assertEqual(functions, {"f": {key: orders[0], f"{key} #2": orders[2]}})
+        self.assertEqual(functions, {"f": {key: orders[0], f"{key} #1": None, f"{key} #2": orders[2]}})
 
     def test_part_is_an_expression_of_the_function(self):
         sites, order = PartsTest.sites, ((0, (1, 2)), 3)

@@ -221,6 +221,12 @@ class X87SingleTest(unittest.TestCase):
             lines = x87.as_original(ir).split("\n")
         self.assertEqual(lines[1], f"  %speed = fmul float %x, {x87.literal(45.0)}, !dbg !6")
 
+    def test_equal_expressions_of_a_macro_have_the_same_order(self):
+        self.assertEqual(x87.numbered({"A.cpp:1:2": [[1, 2], 0]}, "A.cpp:1:2", 1), [[1, 2], 0])
+        self.assertIsNone(x87.numbered({"A.cpp:1:2": [[1, 2], 0], "A.cpp:1:2 #1": None}, "A.cpp:1:2", 1))
+        self.assertIsNone(x87.numbered({"A.cpp:1:2": [[1, 2], 0], "A.cpp:1:2 #1": None}, "A.cpp:1:2", 2))
+        self.assertIsNone(x87.numbered({}, "A.cpp:1:2", 0))
+
     def test_order_must_have_every_operand(self):
         orders = x87.Orders("")
         orders.functions = {}

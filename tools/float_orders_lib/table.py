@@ -12,6 +12,7 @@ def order_tables(placements):
     """The orders by function and key, and by key alone for where the original called the inline function."""
     functions = {}
     anywhere = {}
+    unknown = {}
     inside = defaultdict(Counter)  # for an expression without where it was inlined: how often each order is there
     numbers = defaultdict(Counter)
     for function, places, status, order, _ in placements:
@@ -23,6 +24,8 @@ def order_tables(placements):
         numbers[function][key] += 1
         suffix = f" #{number}" if number else ""
         if status not in (SAME, DIFFERS, SIMPLE):
+            if number:  # or the first one would seem to be the only one
+                functions.setdefault(function, {})[key + suffix] = unknown[key + suffix] = None
             continue
         functions.setdefault(function, {})[key + suffix] = order
         anywhere[key + suffix] = order
@@ -31,7 +34,7 @@ def order_tables(placements):
     add_parts(functions, numbers, placements)
     # What a function has itself is better than the most frequent order of where it was inlined.
     expressions = {key: orders.most_common(1)[0][0] for key, orders in inside.items()}
-    return functions, expressions | anywhere
+    return functions, unknown | expressions | anywhere
 
 
 def add_parts(functions, numbers, placements):

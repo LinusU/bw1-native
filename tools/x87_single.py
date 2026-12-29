@@ -706,6 +706,15 @@ def original_table():
     return json.loads(ORDERS.read_text()) if ORDERS.exists() else {"functions": {}, "expressions": {}}
 
 
+def numbered(orders, key, number):
+    """The order of one of the expressions that a macro has at the same place.
+
+    If the table has only one there, they are equal: tools/float_orders.py reads optimized code, which computes
+    those once.
+    """
+    return orders.get(f"{key} #{number}" if number and f"{key} #1" in orders else key)
+
+
 class Orders:
     """Rebuilds sums and products with the associations of the original."""
 
@@ -773,25 +782,24 @@ class Orders:
         key = " ".join(sorted({"<".join(p) for p in places}))
         number = self.numbers.get((name, key), 0)
         self.numbers[name, key] = number + 1
-        suffix = f" #{number}" if number else ""
-        exact = self.functions.get(name.strip('"'), {}).get(key + suffix)
+        exact = numbered(self.functions.get(name.strip('"'), {}), key, number)
         if exact and operand_count(exact) == count:
             return exact
         # Not found inside this function: the original may have called one of the inline functions instead.
         for outer in range(1, min(map(len, places))):
             key = " ".join(sorted({"<".join(p[:-outer]) for p in places}))
-            order = self.expressions.get(key + suffix)
+            order = numbered(self.expressions, key, number)
             if order and operand_count(order) == count:
                 return order
         # The same inline function may have fewer operands elsewhere, where some are constants.
-        order = self.expressions.get(" ".join(sorted({p[0] for p in places})) + suffix)
+        order = numbered(self.expressions, " ".join(sorted({p[0] for p in places})), number)
         return order if order and operand_count(order) == count else None
 
     def whole_order(self, name, places, count):
         """The order for an expression that goes through variables, if the original has it as one."""
         key = " ".join(sorted({"<".join(p) for p in places}))
         number = self.numbers.get((name, key), 0)
-        order = self.functions.get(name.strip('"'), {}).get(key + (f" #{number}" if number else ""))
+        order = numbered(self.functions.get(name.strip('"'), {}), key, number)
         if not order or operand_count(order) != count:
             return None
         self.numbers[name, key] = number + 1
