@@ -194,6 +194,13 @@ void HandleKey(Window* window, const SDL_KeyboardEvent& key)
 	}
 }
 
+// Windows never lets the pointer leave the screen.
+void MovePointer(const Window* window, int x, int y)
+{
+	Input().mouseX = std::clamp(x, 0, std::max(window->width - 1, 0));
+	Input().mouseY = std::clamp(y, 0, std::max(window->height - 1, 0));
+}
+
 // Window coordinates (points) to game coordinates, through the letterbox the present uses, clamped to the
 // client area. Before the first present the window is taken to show the client area edge to edge.
 void ClientFromWindow(Window* window, float wx, float wy, int* x, int* y)
@@ -827,8 +834,7 @@ static void ApplyInput(Window* window, const FrameReplay::Event& e, unsigned hz,
 		int dy = e.kind == "move" ? e.b - in.mouseY : e.b;
 		in.deltaX += dx;
 		in.deltaY += dy;
-		in.mouseX += dx;
-		in.mouseY += dy;
+		MovePointer(window, in.mouseX + dx, in.mouseY + dy);
 		Post(ToHandle(window), WM_MOUSEMOVE, ButtonFlags(), PointParam(in.mouseX, in.mouseY));
 	}
 	else if (e.kind == "button")
@@ -930,8 +936,7 @@ static void BridgeInput(Window* window, const wire::Event& e)
 	switch (e.kind)
 	{
 	case wire::kEventMove:
-		in.mouseX = std::clamp(e.a, 0, std::max(window->width - 1, 0));
-		in.mouseY = std::clamp(e.b, 0, std::max(window->height - 1, 0));
+		MovePointer(window, e.a, e.b);
 		Post(ToHandle(window), WM_MOUSEMOVE, ButtonFlags(), PointParam(in.mouseX, in.mouseY));
 		break;
 	case wire::kEventRelative:
@@ -1105,8 +1110,15 @@ BOOL WINAPI GetCursorPos(LPPOINT lpPoint)
 
 BOOL WINAPI SetCursorPos(int X, int Y)
 {
-	Input().mouseX = X;
-	Input().mouseY = Y;
+	if (const Window* window = MainWindow())
+		MovePointer(window, X, Y);
+	else
+	{
+		Input().mouseX = X;
+		Input().mouseY = Y;
+	}
+	X = Input().mouseX;
+	Y = Input().mouseY;
 #ifdef BW1_UNREAL_BRIDGE
 	if (bw1::bridge::Active())
 	{
