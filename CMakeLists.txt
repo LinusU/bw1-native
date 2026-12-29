@@ -233,7 +233,8 @@ foreach(lib ${BW1_UNIT_LIBS})
   else()
     set(module runblack)
   endif()
-  target_compile_definitions(bw1_${lib} PRIVATE rand=rand_${module} srand=srand_${module} qsort=bw1_qsort)
+  target_compile_definitions(bw1_${lib} PRIVATE
+    rand=rand_${module} srand=srand_${module} qsort=bw1_qsort bsearch=bw1_bsearch)
   # The original computes doubles with single precision.
   set_target_properties(bw1_${lib} PROPERTIES
     C_COMPILER_LAUNCHER "${BW1_PYTHON};${CMAKE_SOURCE_DIR}/tools/x87_single.py"

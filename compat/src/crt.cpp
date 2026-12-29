@@ -238,6 +238,30 @@ extern "C" void bw1_qsort(void* base, size_t count, size_t width, int (*compare)
 		bw1_qsort(low, (last - low) / width + 1, width, compare);
 }
 
+// Probes the elements in the same order as MSVC's. An exploding object looks up its edges in a list that is
+// sorted by length only, so which one it finds, if any, depends on that.
+extern "C" void* bw1_bsearch(const void* key, const void* base, size_t count, size_t width,
+                             int (*compare)(const void*, const void*))
+{
+	char* low = (char*)base;
+	while (count > 1)
+	{
+		size_t before = (count - 1) / 2;
+		char* middle = low + before * width;
+		int order = compare(key, middle);
+		if (order == 0)
+			return middle;
+		if (order < 0)
+			count = before;
+		else
+		{
+			low = middle + width;
+			count /= 2;
+		}
+	}
+	return count == 1 && compare(key, low) == 0 ? low : nullptr;
+}
+
 // GameSpy's nonport.c defines its own copy on non-Windows targets.
 extern "C" __attribute__((weak)) char* _strlwr(char* s)
 {
