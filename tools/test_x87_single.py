@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 
 import x87_single as x87
 from float_orders_lib.ir_types import Types
@@ -201,6 +202,24 @@ class X87SingleTest(unittest.TestCase):
         self.assertEqual(orders.factor(", !dbg !7", [0.5, 0.25]), 0.125)
         self.assertIsNone(orders.factor(", !dbg !7", [0.5, 0.5]))
         self.assertIsNone(orders.factor("", [0.5, 0.25]))
+
+    def test_factor_of_an_inline_function_is_merged_with_those_of_its_caller(self):
+        ir = """define float @f(float %x) {
+  %height = fmul float %x, 1.500000e+01, !dbg !5
+  %speed = fmul float %height, 3.000000e+00, !dbg !6
+  ret float %speed
+}
+!1 = !DIFile(filename: "/src/A.cpp", directory: "")
+!2 = !DIFile(filename: "/src/A.h", directory: "")
+!3 = distinct !DISubprogram(name: "f", file: !1)
+!4 = distinct !DISubprogram(name: "GetHeight", file: !2)
+!5 = !DILocation(line: 9, column: 1, scope: !4, inlinedAt: !6)
+!6 = !DILocation(line: 1, column: 2, scope: !3)
+"""
+        with mock.patch.object(x87, "original_table", lambda: {
+                "functions": {}, "expressions": {}, "factors": {"A.cpp:1:2": [45.0]}}):
+            lines = x87.as_original(ir).split("\n")
+        self.assertEqual(lines[1], f"  %speed = fmul float %x, {x87.literal(45.0)}, !dbg !6")
 
     def test_order_must_have_every_operand(self):
         orders = x87.Orders("")

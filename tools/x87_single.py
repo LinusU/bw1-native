@@ -634,7 +634,8 @@ def as_original(ir):
             match[1] in orders.returning,
             types,
         )
-        lines = match[0].split("\n")
+        # A factor of an inline function follows those of its caller only now.
+        lines = merge_factors(match[0].split("\n"), orders.factor)
         if match[1] not in marked:
             lines = orders.rewrite(match[1], lines)
         lines = rewriter.rewrite(lines)
