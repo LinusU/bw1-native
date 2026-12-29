@@ -60,8 +60,9 @@ def unmistakable(source, original):
 
 def places(signature):
     """Where the parts of a value are in memory. The members of other objects are like those of one variable."""
-    found = PLACE.finditer(signature)
-    return tuple(int(match[2], 16) + (0 if match[1][-1] == "@" else OTHER_OBJECT) for match in found)
+    found = ((match[1][-1] == "@", int(match[2], 16)) for match in PLACE.finditer(signature))
+    # A member's offset is negative if the pointer is to a later part of the object.
+    return tuple(place if local else OTHER_OBJECT + (place ^ 1 << 31) - (1 << 31) for local, place in found)
 
 
 def align(scores, rows, columns, least, cost):

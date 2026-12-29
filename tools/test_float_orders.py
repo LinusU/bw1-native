@@ -166,6 +166,12 @@ class MatchingTest(unittest.TestCase):
         source = [Operand("S(+a0 -a4)", "m+8"), Operand("S(+a0 +a4)", "m+c"), Operand("c2", "c2")]
         self.assertEqual(pair_operands(source, ["m+c", "c2", "m+8"])[1], [(2, 0, 1)])
 
+    def test_sums_that_look_the_same_are_told_apart_by_where_they_are(self):
+        # The length of a vector that was multiplied by a matrix. One side knows some of the matrix's numbers.
+        source = [Operand("S(+a4 +a8)", "m+10"), Operand("S(+a4 +a8)", "m+14"), Operand("S(+a4 +a8)", "m+18")]
+        original = [Operand("S(+s@4 +s@8)", "m+4"), Operand("S(+s@4 +s@8)", "m+0"), Operand("S(+s@4 +s@8)", "m+fffffffc")]
+        self.assertEqual(pair_operands(source, original)[1], [(2, 1, 0)])
+
     def test_more_operands_than_can_be_permuted(self):
         names = [f"m+{offset:x}" for offset in range(0, 36, 4)]
         _, pairings = pair_operands(names, names[::-1])

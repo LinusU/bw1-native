@@ -205,7 +205,7 @@ def pair_operands(source, original, signs=None):
     """Which operand is which: the mean similarity, and the pairings that have it.
 
     Of those, the signs and the places in memory tell which are the best, then the signs that the operands have
-    themselves: a = (x1 - x) / d and b = (x - x0) / d in a * y0 + b * y1.
+    themselves: a = (x1 - x) / d and b = (x - x0) / d in a * y0 + b * y1. Last come the places of the sums in them.
     """
     count = len(source)
     if count > MOST_PERMUTED:
@@ -222,6 +222,7 @@ def pair_operands(source, original, signs=None):
                 -wrong_signs(*signs, fit.partners) if signs else 0,
                 agreement(fit.pairs),
                 -wrong_signs(*own_signs(source, original, signs), fit.partners),
+                agreement(stored_places(source, original, fit.partners)),
             )
             for fit in ties
         ]
@@ -255,6 +256,15 @@ def own_signs(source, original, signs):
         [sign * getattr(operand, "sign", 1) for sign, operand in zip(own, operands)]
         for own, operands in zip(signs, (source, original))
     ]
+
+
+def stored_places(source, original, partners):
+    """The places in memory of these pairs of operands, for each sum within them where it was stored.
+
+    One side may have computed a part of a sum, so that what the sums are made of does not tell which is which.
+    """
+    briefs = [(getattr(here, "brief", here), original[there]) for here, there in zip(source, partners)]
+    return [Likeness(0, places(here), places(getattr(there, "brief", there)), 0) for here, there in briefs]
 
 
 def pair_greedily(similarities):
