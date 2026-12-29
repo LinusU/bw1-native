@@ -494,6 +494,17 @@ define float @f(double noundef %0) #0 !dbg !5 {
         )
         self.assertEqual([chain.operands for chain in chains], [["a0", "a4", "a8"]])
 
+    def test_result_of_a_call_on_one_way(self):
+        chains, _ = self.read_original(
+            "85c07405"  # test eax, eax; je to the fld
+            "ff5004eb04"  # call [eax + 4]; jmp to the fadd
+            "d9442404"  # fld [esp + 4]
+            "d8442408"  # fadd [esp + 8]
+            "d844240c"  # fadd [esp + 12]
+            "c3"
+        )
+        self.assertEqual([chain.operands for chain in chains], [["u", "a4", "a8"]])
+
     def test_tangent_leaves_a_one(self):
         chains, sines = self.read_original(
             "d9442404"  # fld [esp + 4]

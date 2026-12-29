@@ -84,6 +84,7 @@ class State:
     def __init__(self, registers):
         self.registers = registers
         self.fpu = []  # st(0) first
+        self.after_switch = False  # what the FPU had before that is not known
         self.memory = {}
         self.escaped = 0  # the lowest address of a local variable that others may know
         self.copies = {}  # numbers that were loaded as integers, by the base of the register
@@ -92,6 +93,7 @@ class State:
     def copy(self):
         state = State(dict(self.registers))
         state.fpu = list(self.fpu)
+        state.after_switch = self.after_switch
         state.memory = dict(self.memory)
         state.escaped = self.escaped
         state.copies = dict(self.copies)
@@ -104,19 +106,33 @@ class Merged:
 
     def __init__(self):
         self.registers = set()
-        self.fpu = set()
+        self.fpu = set()  # as numbers from the last one, st(depth - 1), which is 1
+        self.depth = 0
         self.memory = {}  # see merge_memory
 
 
+def padded(numbers, depth, missing):
+    """The FPU's numbers with those that are missing at the top."""
+    return [missing] * (depth - len(numbers)) + numbers
+
+
 def merge_state(merged, end, start):
-    """Does what merge_memory does, for the registers as well."""
-    registers, fpu, memory = start
+    """Does what merge_memory does, for the registers as well.
+
+    If the FPU has more numbers on one way, a call on the other one left its result there. That is not known of
+    a virtual function.
+    """
+    registers, fpu, after_switch, memory = start
     differing = {name for name, value in registers.items() if name != "esp" and value != end.registers[name]}
-    numbers = enumerate(zip(fpu, end.fpu))
-    differing_numbers = {index for index, (text, value) in numbers if text not in ("u", value.signature())}
-    changed = not (differing <= merged.registers and differing_numbers <= merged.fpu)
+    numbers = [value.signature() for value in end.fpu]
+    depth = 0 if after_switch or end.after_switch else max(len(fpu), len(numbers))
+    fpu, numbers = padded(fpu, depth, "call"), padded(numbers, depth, "call")
+    ways = zip(range(len(fpu), 0, -1), fpu, numbers)
+    differing_numbers = {number for number, here, there in ways if here not in ("u", there)}
+    changed = not (differing <= merged.registers and differing_numbers <= merged.fpu and depth <= merged.depth)
     merged.registers |= differing
     merged.fpu |= differing_numbers
+    merged.depth = max(merged.depth, depth)
     return merge_memory(merged.memory, end.memory, memory) or changed
 
 
@@ -160,6 +176,7 @@ class FunctionReader:
             starts[block] = (
                 dict(self.state.registers),
                 [value.signature() for value in self.state.fpu],
+                self.state.after_switch,
                 signatures(self.state.memory),
             )
             self.read_block(self.blocks[block])
@@ -179,11 +196,14 @@ class FunctionReader:
             # Only a switch's table leads here. The stack is as after the function's first block.
             state = State({name: Location(f"{name}.{block:x}", 0) for name in REGISTERS.values()})
             state.registers["esp"] = ends[self.entry].registers["esp"]
+            state.after_switch = True
         merged = self.merged[block]
         for name in merged.registers:
             state.registers[name] = Location(f"{name}.{block:x}", 0)
-        for index in merged.fpu:
-            if index < len(state.fpu):
+        state.fpu = padded(state.fpu, merged.depth, leaf("call"))
+        for number in merged.fpu:
+            index = len(state.fpu) - number
+            if index >= 0:
                 state.fpu[index] = leaf("u")
                 state.fpu[index].ways = self.sines_before(block, index, ends)
         apply_merged(state.memory, merged.memory, self.merged_value)
