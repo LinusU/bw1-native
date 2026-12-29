@@ -447,6 +447,32 @@ define float @f(float noundef %0, float noundef %1, ptr noundef %2) #0 !dbg !5 {
         self.assertEqual(chain[:4], ("S", ["a0", "a4", "m+0"], [1, 1, 1], ((0, 1), 2)))
         self.assertEqual(place_key(chain.places), "Black/Camera.cpp:2:14 Black/Camera.cpp:2:18")
 
+    def test_object_that_is_passed_by_value(self):
+        """float f(Point p, float x) { return p.x + p.y + x; }"""
+        ir = """
+define float @f(ptr noundef %0, float noundef %1) #0 !dbg !5 {
+    #dbg_value(ptr %0, !10, !DIExpression(DW_OP_deref), !8)
+  %3 = load float, ptr %0, align 4, !dbg !8
+  %4 = getelementptr inbounds nuw i8, ptr %0, i32 4, !dbg !8
+  %5 = load float, ptr %4, align 4, !dbg !8
+  %6 = fadd float %3, %5, !dbg !9
+  %7 = fadd float %6, %1, !dbg !8
+  ret float %7, !dbg !8
+}
+!1 = !DIFile(filename: "work/src/Black/Camera.cpp", directory: "/project")
+!5 = distinct !DISubprogram(name: "f", scope: !1, file: !1, line: 1)
+!8 = !DILocation(line: 2, column: 18, scope: !5)
+!9 = !DILocation(line: 2, column: 14, scope: !5)
+!10 = !DILocalVariable(name: "p", arg: 1, scope: !5, file: !1, line: 1, type: !11)
+!11 = !DIDerivedType(tag: DW_TAG_const_type, baseType: !12)
+!12 = distinct !DICompositeType(tag: DW_TAG_structure_type, name: "Point", file: !1, line: 1, size: 96)
+"""
+        (chain,) = FunctionReader(Unit(ir, set()), FUNCTION.search(ir)).read().chains
+        self.assertEqual(chain.operands, ["a0", "a4", "ac"])
+        pointer = ir.replace("DW_OP_deref", "")
+        (chain,) = FunctionReader(Unit(pointer, set()), FUNCTION.search(pointer)).read().chains
+        self.assertEqual(chain.operands, ["m+0", "m+4", "a4"])
+
     def test_original(self):
         code = bytes.fromhex(
             "8b44240c"  # mov eax, [esp + 12]

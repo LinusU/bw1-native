@@ -39,6 +39,8 @@ LINE = re.compile(rf"  (?:({VALUE}) = )?(.*?)(?:, !dbg !(\d+))?(?:, ![\w.]+ !\d+
 LABEL = re.compile(r"([\w.$\"-]+):")
 BRANCH = re.compile(rf"label ({VALUE})")
 FRAGMENT = re.compile(rf"#dbg_value\(\w+ ({VALUE}), !(\d+), !DIExpression\((?:DW_OP_LLVM_fragment, (\d+), 32)?\)")
+# An object as an argument that clang passes as a pointer to a copy.
+COPIED_ARGUMENT = re.compile(rf"#dbg_value\(ptr ({VALUE}), !(\d+), !DIExpression\(DW_OP_deref\)")
 NUMBER = re.compile(r"-?[\d.]+(e[+-]?\d+)?$|0x[0-9A-F]+$")
 BINARY = re.compile(r"\w+ (?:\w+ )*?(?:float|double) (\S+), (\S+)$")
 CAST = re.compile(r"\w+ (?:\w+ )*?(?:float|double) (\S+) to")
@@ -110,6 +112,8 @@ class Pointer(NamedTuple):
 
     def object_leaf(self):
         """The value there, if it is not on the stack."""
+        if self.base == "a":
+            return leaf(f"a{self.offset:x}")
         name = "m" if self.base[0] == "m" else self.base
         return leaf(f"{name}{'*' if self.varies else ''}+{self.offset & 0xFFFFFFFF:x}")
 
@@ -135,6 +139,7 @@ class Unit:
     """What the functions of a unit refer to."""
 
     def __init__(self, ir, returning):
+        self.ir = ir
         self.returning = returning  # the names of the functions whose results keep all bits
         self.types = Types(ir)
         location = (
@@ -160,6 +165,15 @@ class Unit:
             self.places[debug] = tuple(steps)
         return self.places[debug]
 
+    def size(self, debug):
+        """How many bytes a variable has, by what describes it for a debugger."""
+        while True:
+            start = self.ir.index(f"\n!{debug} = ") + 1
+            entry = self.ir[start : self.ir.index("\n", start)]
+            if size := re.search(r"[(,] ?size: (\d+)", entry):
+                return int(size[1]) // 8
+            debug = re.search(r"[(,] ?(?:type|baseType): !(\d+)", entry)[1]
+
 
 class FunctionReader:
     """Follows the numbers of one function."""
@@ -169,7 +183,7 @@ class FunctionReader:
         head, self.name, rest, body = match.groups()
         self.arguments = {}  # their values
         self.argument_pointers = {}
-        self.read_parameters(head, split_list(rest[: end_of_list(rest)]))
+        self.read_parameters(head, split_list(rest[: end_of_list(rest)]), dict(COPIED_ARGUMENT.findall(body)))
         self.variables = {}  # the addresses of the function's variables
         # For the parts of a structure: the address that a value belongs to.
         self.fragments = {}
@@ -185,8 +199,11 @@ class FunctionReader:
         """The address of a variable on the stack. They are so far apart that any part of one tells which it is."""
         return self.variables.setdefault(name, len(self.variables) * VARIABLE_SIZE)
 
-    def read_parameters(self, head, parameters):
-        """Gives each argument its offset on the stack, from the first one."""
+    def read_parameters(self, head, parameters, copied):
+        """Gives each argument its offset on the stack, from the first one.
+
+        MSVC has all objects there. For those in `copied`, clang has the address there: see COPIED_ARGUMENT.
+        """
         method = re.match(r"_ZNK?\d", self.name) and not re.search("x86_(fast|std)callcc", head)
         offset = 0
         for number, parameter in enumerate(parameters):
@@ -202,6 +219,9 @@ class FunctionReader:
             if structure := re.search(r"byval\((.*?)\)", parameter):
                 self.argument_pointers[name] = Pointer("a", offset)
                 offset += self.unit.types.layout(structure[1]).size
+            elif name in copied:
+                self.argument_pointers[name] = Pointer("a", offset)
+                offset += self.unit.size(copied[name])
             else:
                 offset += 8 if words[0] in ("double", "i64") else 4
 
@@ -390,8 +410,6 @@ class FunctionReader:
         pointer = self.pointer(source)
         if source in self.unit.constants:
             self.values[name] = leaf(self.unit.constants[source])
-        elif pointer.base == "a":
-            self.values[name] = leaf(f"a{pointer.offset:x}")
         elif pointer.on_stack:
             self.values[name] = self.memory.setdefault(pointer, leaf(f"s@{pointer.offset:x}"))
         else:
