@@ -830,11 +830,14 @@ static void ApplyInput(Window* window, const FrameReplay::Event& e, unsigned hz,
 	InputState& in = Input();
 	if (e.kind == "move" || e.kind == "relative")
 	{
-		int dx = e.kind == "move" ? e.a - in.mouseX : e.a;
-		int dy = e.kind == "move" ? e.b - in.mouseY : e.b;
-		in.deltaX += dx;
-		in.deltaY += dy;
-		MovePointer(window, in.mouseX + dx, in.mouseY + dy);
+		// Like Drydock's DirectInput, measure from the last input: the game moves the pointer itself while it
+		// drags the land.
+		static POINT last{in.mouseX, in.mouseY};
+		const bool relative = e.kind == "relative";
+		in.deltaX += relative ? e.a : e.a - last.x;
+		in.deltaY += relative ? e.b : e.b - last.y;
+		MovePointer(window, relative ? in.mouseX + e.a : e.a, relative ? in.mouseY + e.b : e.b);
+		last = {in.mouseX, in.mouseY};
 		Post(ToHandle(window), WM_MOUSEMOVE, ButtonFlags(), PointParam(in.mouseX, in.mouseY));
 	}
 	else if (e.kind == "button")
