@@ -129,7 +129,7 @@ if(BW1_UNREAL_BRIDGE)
     "eyeball->SetColorSpecular[(][^)]*[)]" "\\0, bw1::bridge::Extra(eyeball, this, 1 + eye)"
     "eyelid->specular = DynamicShadow->specular" "\\0, bw1::bridge::Extra(eyelid, this, 3 + eye)")
   bw1_hook(Black/CitadelHeart extra.h
-    "(BeamObject)${add}" "${extra}" "(leash->collar)${add}" "${extra}" "(entrance->lanterns.[01].)${add}" "${extra}")
+    "(BeamObject)${add}" "${extra}" "leash->collar${add}" "bw1::bridge::Collar(leash->collar, i), \\0" "(entrance->lanterns.[01].)${add}" "${extra}")
   bw1_hook(Black/DrawingObject extra.h
     "(ScaffoldPreview)${add}" "${extra}" "SetupThing::Draw(TextA|Box|BevBox)[(]" "bw1::bridge::Draw\\1(")
   bw1_hook(Black/Interface extra.h

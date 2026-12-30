@@ -20,6 +20,9 @@ namespace bw1::bridge
 // of a creature or the boat of the missionaries. The build puts the calls into its own copies of the
 // sources that draw such things: see CMakeLists.txt.
 void Extra(LH3DObject* object, const LH3DCreature* owner = nullptr, int part = 0);
+// The collar of the temple's leash of this index, which the game has just turned. The three are
+// one file, so the renderer is told which strip of the leash's picture each has.
+void Collar(LH3DObject* object, int leash);
 // Reports a symbol for what the camera does, which the game has just drawn at the hand.
 void Symbol(const LH3DSprite& sprite);
 // Report a hair and a rope that the game is drawing. The hair's colour has the creature's in it.

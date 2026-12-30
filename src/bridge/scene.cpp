@@ -485,6 +485,7 @@ struct ExtraThing
 	LH3DMesh*             mesh;
 	LHMatrix              matrix;
 	std::vector<LHMatrix> bones; // As they were then: the game uses one sailor for the whole crew.
+	const char*           name;  // Of its mesh, for one that its signature does not tell from another.
 };
 
 std::vector<ExtraThing> extras;
@@ -859,6 +860,8 @@ public:
 		e.flags = t.flags;
 		e.colour = t.colour;
 		memcpy(e.matrix, t.matrix.m, sizeof(e.matrix));
+		if (t.name)
+			meshes.Get(*p, *t.mesh, t.name);
 		Show(slot, *t.mesh, e);
 		if (!t.bones.empty())
 			Bones(t.id, meshes.Get(*p, *t.mesh), 0, t.bones.data(), t.bones.size());
@@ -1200,6 +1203,17 @@ void Extra(LH3DObject* object, const LH3DCreature* owner, int part)
 		}
 	}
 	extras.push_back(std::move(t));
+}
+
+void Collar(LH3DObject* object, int leash)
+{
+	// Of an evil creature, the rope that it has first, and of a good one. The renderer knows the rope's
+	// by its signature, which all three have.
+	static const char* const kNames[] = {"Misc_leash_Evil", nullptr, "Misc_leash_Good"};
+	size_t                   before = extras.size();
+	Extra(object);
+	if (extras.size() > before)
+		extras.back().name = kNames[leash];
 }
 
 CHand* VisibleHand(GGame& game)
