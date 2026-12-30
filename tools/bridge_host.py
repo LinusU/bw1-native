@@ -47,10 +47,11 @@ QUAD = struct.Struct("<12f8f4I3I")
 RAIN = struct.Struct("<5f")
 STEP_MAGIC, PRESENT_MAGIC = 0x32515742, 0x32505742
 STEP_PICTURE, STEP_QUIT, STEP_GESTURES, STEP_TRICONS, STEP_SHAPES, STEP_STRANDS, STEP_OVERLAY = 1, 2, 4, 8, 16, 32, 64
-STEP_EFFECTS, STEP_BALLOONS = 128, 512
+STEP_EFFECTS, STEP_BALLOONS, STEP_ARENAS = 128, 512, 4096
+ARENA = struct.Struct("<5fIf")
 EFFECTS = 512
 PICTURE, IN_GAME, RESET, PICTURE_ONLY, GESTURES, TRICONS, SHAPES, STRANDS, OVERLAY = 1, 2, 4, 8, 16, 32, 64, 128, 256
-BALLOONS = 2048
+BALLOONS, ARENAS = 2048, 8192
 MORPH, COLOUR, POSED = 1, 2, 4
 HAND, ADVISOR = 0xB0000000, 0xC0000000
 RIGID = 0.002  # How far an eye may move in the head, in metres.
@@ -212,6 +213,12 @@ class Frame:
             at += 4
             self.balloons = list(BALLOON.iter_unpack(payload[at:at + count * BALLOON.size]))
             at += count * BALLOON.size
+        self.arenas = []
+        if self.flags & ARENAS:
+            count, = struct.unpack_from("<I", payload, at)
+            at += 4
+            self.arenas = list(ARENA.iter_unpack(payload[at:at + count * ARENA.size]))
+            at += count * ARENA.size
         assert len(payload) == at, "payload size"
 
 
@@ -246,7 +253,8 @@ class Game:
 
     def step(self, dt, flags=0, events=()):
         start = time.perf_counter()
-        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES | STEP_STRANDS | STEP_OVERLAY | STEP_EFFECTS | STEP_BALLOONS
+        flags |= STEP_GESTURES | STEP_TRICONS | STEP_SHAPES | STEP_STRANDS | STEP_OVERLAY | STEP_EFFECTS | STEP_BALLOONS | \
+            STEP_ARENAS
         packed = STEP.pack(STEP_MAGIC, flags, len(events), 0, dt) + b"".join(EVENT.pack(*e) for e in events)
         self.socket.sendall(packed)
         if flags & STEP_QUIT:
@@ -298,6 +306,9 @@ class Game:
         if struct.unpack_from("<I", header, 4)[0] & BALLOONS:
             count = self.read(4)
             payload += count + self.read(struct.unpack("<I", count)[0] * BALLOON.size)
+        if struct.unpack_from("<I", header, 4)[0] & ARENAS:
+            count = self.read(4)
+            payload += count + self.read(struct.unpack("<I", count)[0] * ARENA.size)
         return Frame(header, bytes(payload), time.perf_counter() - start)
 
 

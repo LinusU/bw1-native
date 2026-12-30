@@ -19,7 +19,7 @@ renames them needs changes here. The option is off by default.
 | --- | --- |
 | `bridge.cpp` | The connection, the clock, the input, closing. |
 | `scene.cpp` | The objects of the land, poses, creatures. |
-| `world.cpp` | The camera, the light, symbols, rings, hair and ropes. |
+| `world.cpp` | The camera, the light, symbols, rings, arenas, hair and ropes. |
 | `camera.cpp` | The camera of a frame, demonstrations with the hand, following the mouse. |
 | `overlay.cpp` | What is written on the screen. |
 | `effects.cpp` | The sprites and ribbons of the game's effects, and where its weather rains. |

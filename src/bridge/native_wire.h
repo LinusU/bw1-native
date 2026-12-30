@@ -34,6 +34,7 @@ enum StepFlags : uint32_t
 	kStepOverlay = 64, // Append the Plate and Label records.
 	kStepEffects = 128, // Append the FxTexture, Quad and Rain records, and the gloom.
 	kStepBalloons = 512, // Append the Balloon records.
+	kStepArenas = 4096,  // Append the Arena records.
 	kStepFootprints = 8192, // Append the Footprint records.
 };
 
@@ -252,6 +253,16 @@ struct Rain
 	float height;    // Of the clouds that it comes from.
 };
 
+// The edge of an arena where two creatures are fighting: a sheet of light that stands on the land in
+// a circle, as GArena::Draw shows it. Its height waves, three times around the circle.
+struct Arena
+{
+	float    centre[3], radius; // In metres.
+	float    strength;          // 0 to 1.
+	uint32_t colour;            // RGB
+	float    phase;             // Of the waves: they are at cos(3 angle - 3 phase), angle from +x towards +z.
+};
+
 // A rounded box behind some of the labels, which can have the tail of a speech bubble. The plates
 // are over it. With a tail it has square upper corners.
 struct Balloon
@@ -290,6 +301,7 @@ enum PresentFlags : uint32_t
 	kPresentOverlay = 256, // Plate and Label records follow, because of kStepOverlay.
 	kPresentEffects = 512, // FxTexture, Quad and Rain records follow, and the gloom, because of kStepEffects.
 	kPresentBalloons = 2048, // Balloon records follow, because of kStepBalloons.
+	kPresentArenas = 8192,   // Arena records follow, because of kStepArenas.
 	kPresentFootprints = 16384, // Footprint records follow, because of kStepFootprints.
 };
 
@@ -326,8 +338,8 @@ struct Present
 // with kPresentOverlay a uint32_t count and as many Plate, and the same of Label, and with
 // kPresentEffects a uint32_t count and as many FxTexture, the same of Quad and of Rain, and then
 // a float: how much the weather darkens what the camera looks at, 0 to 1. Last, with
-// kPresentBalloons a uint32_t count and as many Balloon, and with kPresentFootprints the same
-// of Footprint.
+// kPresentBalloons a uint32_t count and as many Balloon, with kPresentArenas the same of Arena,
+// and with kPresentFootprints the same of Footprint.
 
 #pragma pack(pop)
 
@@ -340,5 +352,6 @@ static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
 static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152 && sizeof(Balloon) == 44);
 static_assert(sizeof(Footprint) == 60);
 static_assert(sizeof(FxTexture) == 64 && sizeof(Quad) == 108 && sizeof(Rain) == 20);
+static_assert(sizeof(Arena) == 28);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

@@ -10,9 +10,11 @@
 #include <utility>
 
 #include "Black/AnimatedGesture.h"
+#include "Black/Arena.h"
 #include "Black/ControlHand.h"
 #include "Black/DisplayGesture.h"
 #include "Black/Game.h"
+#include "Black/GLightSheet.h"
 #include "Black/HelpSystem.h"
 #include "Black/HelpText.h"
 #include "Black/LandAlignement.h"
@@ -62,6 +64,19 @@ void Hud(Packet& p, GGame& game)
 		h.text_box[1] = t->Region.start.y;
 		h.text_box[2] = t->Region.end.x;
 		h.text_box[3] = t->Region.end.y;
+	}
+	for (GArena* arena = game.GameLists.arenas.head; arena; arena = arena->next)
+	{
+		// The sheet is made the first time the game draws it.
+		if (!arena->FightInProgress || !arena->Sheet)
+			continue;
+		wire::Arena out{};
+		Point(out.centre, arena->Sheet->Origin);
+		out.radius = arena->Radius;
+		out.strength = arena->Sheet->Intensity;
+		out.colour = arena->Sheet->Colour & 0xffffff;
+		out.phase = arena->Sheet->WavePhase;
+		p.arenas.push_back(out);
 	}
 	float height = h.eye[1];
 	if (height > 100)
