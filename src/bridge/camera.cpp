@@ -73,6 +73,9 @@ bool Between(const std::vector<Key>& keys, float time, int from, int to, float* 
 	return true;
 }
 
+// How long the camera is the wheel's after a notch, in seconds. It is there well before.
+constexpr float kWheelLasts = 0.4f;
+
 bool    drawnValid = false;
 LHPoint drawnEye, drawnFocus;
 
@@ -149,18 +152,26 @@ void DrawnCamera(float* eye, float* focus)
 	focus[0] = f.x, focus[1] = f.y, focus[2] = f.z;
 }
 
-float FlyTime(float time, bool pulled, bool pushed, const LHPoint& now, const LHPoint& destination, float distance,
-              float dt, float& since, float accelerate)
+float FlyTime(float time, bool held, bool wheel, bool pushed, const LHPoint& now, const LHPoint& destination,
+              float distance, float dt, float& since, float accelerate)
 {
-	static float current = 0;
-	static bool  before = false;
+	static float   current = 0, sinceBefore = 0, sinceWheel = kWheelLasts;
+	static bool    before = false;
+	static LHPoint last(0, 0, 0);
 	static const bool original = getenv("BW1_BRIDGE_EASING") != nullptr;
-	if (!pulled || original)
+	bool rested = now.GetDistanceSq(last) < distance * distance * 0.0004f;
+	last = destination;
+	// A flight that starts, such as to the temple, is not the wheel's.
+	sinceWheel = wheel ? 0 : since < sinceBefore ? kWheelLasts : sinceWheel + dt;
+	sinceBefore = since;
+	bool wheeled = sinceWheel < kWheelLasts;
+	if ((!held && !wheeled) || original)
 	{
 		before = false;
 		return time;
 	}
-	bool arrived = now.GetDistanceSq(destination) < distance * distance * 0.0004f;
+	// A notch is a leap, which the camera is not at the end of when it starts from rest.
+	bool arrived = now.GetDistanceSq(destination) < distance * distance * 0.0004f || (wheel && rested);
 	// Still on its way from something else, such as a flight to where the player clicked, it must not
 	// jump to the end of that.
 	if (!before)
@@ -169,8 +180,9 @@ float FlyTime(float time, bool pulled, bool pushed, const LHPoint& now, const LH
 	// The original also makes it slow for 1.5 s after a flight or a cutscene.
 	if (arrived)
 		since = (std::max)(since, accelerate + 0.001f);
-	// Where the land, or the edge of where it may go, holds it back, the destination can jump.
-	current = (std::max)(current - dt, pushed ? 0.1f : 0.f);
+	// Where the land, or the edge of where it may go, holds it back, the destination can jump. With
+	// the wheel it always does.
+	current = (std::max)(current - dt, pushed || wheeled ? 0.1f : 0.f);
 	// The game's easing swings when it has only a few frames for it.
 	return current < dt * 3 ? 0 : (std::min)(current, time);
 }

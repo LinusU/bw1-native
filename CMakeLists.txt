@@ -121,8 +121,9 @@ if(BW1_UNREAL_BRIDGE)
   bw1_hook(Black/CameraModeNew3 extra.h
     "SetSize[(]size[)];[ \t\n]*TriconSprite->Draw[(][)]" "\\0, bw1::bridge::Symbol(*TriconSprite)"
     "if [(]ElapsedTime <= FlyAccelerateTime[)]"
-    "flyTime = bw1::bridge::FlyTime(flyTime, MoveHeld || RotateAroundMouseHeld || ZoomHeld, pushed || viewChanged,
-	                               origin, originDest, HeadingDistance, dt, ElapsedTime, FlyAccelerateTime);
+    "flyTime = bw1::bridge::FlyTime(flyTime, MoveHeld || RotateAroundMouseHeld || ZoomHeld, wheel != 0,
+	                               pushed || viewChanged, origin, originDest, HeadingDistance, dt, ElapsedTime,
+	                               FlyAccelerateTime);
 	\\0")
   bw1_hook(Black/Creature3D extra.h
     "eyeball->SetColorSpecular[(][^)]*[)]" "\\0, bw1::bridge::Extra(eyeball, this, 1 + eye)"

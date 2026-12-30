@@ -39,11 +39,12 @@ void Demonstration(LHOSFile& file);
 void Demonstrate(unsigned long time);
 // The frame is drawn. What comes next can already move the camera for the one after it.
 void Drawn();
-// In place of the time that the camera takes to its destination, while the player pulls it there. The
-// original's 0.3 s make it trail the mouse by half of that, and by up to four times as much where it
-// is pushed: held back by the land, or the edge of where it may go.
-float FlyTime(float time, bool pulled, bool pushed, const LHPoint& now, const LHPoint& destination, float distance,
-              float dt, float& since, float accelerate);
+// In place of the time that the camera takes to its destination, while the player pulls it there with a
+// button held, or has just turned the wheel. The original's 0.3 s make it trail the mouse by half of
+// that, and by up to four times as much where it is pushed: held back by the land, or the edge of where
+// it may go.
+float FlyTime(float time, bool held, bool wheel, bool pushed, const LHPoint& now, const LHPoint& destination,
+              float distance, float dt, float& since, float accelerate);
 
 // The game's effects, in effects.cpp. A sprite that it is drawing, facing the camera or lying flat,
 // and one that lies along a matrix.
