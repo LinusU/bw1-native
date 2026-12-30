@@ -15,3 +15,5 @@ LHMultiplayer/delayimp/delayhlp.cpp
 # LHLog's stack walker uses x86 structured exception handling and imagehlp; natively the
 # crash handler in compat/src/trap.cpp reports stacks instead.
 Lionhead/LHLog/ver4.0/LHDebugStack.cpp
+# Creature Isle patches its import table with x86 code to redirect file accesses; 1.20 has no such unit.
+Lionhead/LHRedirectFileAccess/LHRedirectFileAccess.cpp
