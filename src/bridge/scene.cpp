@@ -81,8 +81,10 @@
 #include "Lionhead/LH3DLib/development/LH3DComplexObject.h"
 #include "Lionhead/LH3DLib/development/LH3DEye.h"
 #include "Lionhead/LH3DLib/development/LH3DIsland.h"
+#include "Lionhead/LH3DLib/development/LH3DJustFootPrint.h"
 #include "Lionhead/LH3DLib/development/LH3DMath.h"
 #include "Lionhead/LH3DLib/development/LH3DMesh.h"
+#include "Lionhead/LH3DLib/development/LH3DMeshFootprint.h"
 #include "Lionhead/LH3DLib/development/LH3DPrimitive.h"
 #include "Lionhead/LH3DLib/development/LH3DSubMesh.h"
 #include "Lionhead/LH3DLib/development/LH3DTech.h"
@@ -149,6 +151,17 @@ std::string Signature(LH3DMesh& mesh)
 			snprintf(text, sizeof(text), "%.3f,%.3f,%.3f;", p->x, p->y, p->z);
 			result += text;
 		}
+	// Some are nothing but a footprint.
+	auto* prints = reinterpret_cast<LH3DMeshFootprintData*>(mesh.GetFootprintData());
+	if (result.empty() && mesh.IsContainsLandscapeFeature() && prints && prints->Count)
+	{
+		auto&    print = *prints->First;
+		uint32_t sum = 0;
+		for (int i = 0; i < print.Width * print.Height; i++)
+			for (int shift = 0; shift < 16; shift += 4)
+				sum += print.Pixels[i] >> shift & 15;
+		result = "print:" + std::to_string(print.Width) + "/" + std::to_string(print.Height) + ":" + std::to_string(sum) + ";";
+	}
 	return result;
 }
 
@@ -753,7 +766,12 @@ public:
 			break;
 		}
 		if (cut <= 0)
+		{
+			// The furrows are there before the crop is.
+			if (kind == Kind::Field && OnLand(*g))
+				Leave(*mesh, g->matrix);
 			return Hide(slot);
+		}
 
 		if (!entry.moving)
 		{
@@ -769,6 +787,8 @@ public:
 				e.object_type = object.info ? object.info->type : UINT32_MAX;
 				if (g->IsMorphWithLand())
 					e.flags |= wire::kEntityMorph;
+				if (how != How::Loose)
+					e.flags |= OnLand(*g);
 				memcpy(e.matrix, g->matrix.m, sizeof(e.matrix));
 				for (int i = 0; i < 9; i++)
 					e.matrix[i] *= scale;
@@ -813,6 +833,19 @@ public:
 			if (held && !held->IsCreature())
 				Add(*held, How::Loose);
 		}
+	}
+
+	// The footprint of a mesh that is not there itself.
+	void Leave(LH3DMesh& mesh, const LHMatrix& matrix, bool brook = false)
+	{
+		if (!mesh.IsContainsLandscapeFeature())
+			return;
+		auto             key = meshes.Get(*p, mesh);
+		wire::Footprint& f = p->footprints.emplace_back();
+		f.mesh = key.index;
+		f.mesh_key = key.key;
+		f.brook = brook;
+		memcpy(f.matrix, matrix.m, sizeof(f.matrix));
 	}
 
 	// What Extra() was told of since the last frame.
@@ -863,6 +896,12 @@ private:
 		e.object_type = UINT32_MAX;
 		e.cut = 1;
 		return e;
+	}
+
+	// What LH3DLandscape::DrawShadowOnTexture goes by.
+	static uint32_t OnLand(LH3DObject& g)
+	{
+		return g.IsShadowOnTexture() || g.IsFootPrintOnTexture() ? wire::kEntityOnLand : 0;
 	}
 
 	uint32_t& Index(uint32_t id)
@@ -976,6 +1015,8 @@ private:
 			e.flags |= wire::kEntityMorph;
 		if (posed)
 			e.flags |= wire::kEntityPosed;
+		if (how != How::Loose)
+			e.flags |= OnLand(g);
 		e.cut = cut;
 		memcpy(e.matrix, root.m, sizeof(e.matrix));
 		Show(slot, mesh, e);
@@ -1194,6 +1235,9 @@ void Scene(Packet& p, GGame& game)
 		Specials(p, game);
 		Loose(p, game);
 		Land(game);
+		for (auto* print = LH3DJustFootPrint::g_first; print; print = print->Next)
+			if (print->Mesh)
+				store.Leave(*print->Mesh, print->Matrix, print->UseAlpha);
 		store.End();
 	}
 	extras.clear();

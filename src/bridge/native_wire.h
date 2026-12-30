@@ -34,6 +34,7 @@ enum StepFlags : uint32_t
 	kStepOverlay = 64, // Append the Plate and Label records.
 	kStepEffects = 128, // Append the FxTexture, Quad and Rain records, and the gloom.
 	kStepBalloons = 512, // Append the Balloon records.
+	kStepFootprints = 8192, // Append the Footprint records.
 };
 
 struct Step
@@ -66,6 +67,7 @@ enum EntityFlags : uint32_t
 	kEntityMorph = 1,  // Draped over the land.
 	kEntityColour = 2, // Drawn in `colour`, and see-through by its alpha.
 	kEntityPosed = 4,  // Drawn by its Bones: only in the frames that have some for it.
+	kEntityOnLand = 8, // The land under it shows the footprint of its mesh, if that has one.
 };
 
 struct Entity
@@ -263,6 +265,15 @@ struct Balloon
 	uint32_t more;           // Arrows for the text that can be scrolled to. 1: upwards, 2: downwards.
 };
 
+// The footprint of a mesh on the land, such as trodden earth or furrows, where nothing else stands.
+struct Footprint
+{
+	int32_t  mesh;     // As those of an Entity.
+	uint32_t mesh_key;
+	uint32_t brook;    // It has no colour of its own: water runs where its picture is see-through.
+	float    matrix[12];
+};
+
 enum PresentFlags : uint32_t
 {
 	kPresentPicture = 1, // The game's picture follows.
@@ -279,6 +290,7 @@ enum PresentFlags : uint32_t
 	kPresentOverlay = 256, // Plate and Label records follow, because of kStepOverlay.
 	kPresentEffects = 512, // FxTexture, Quad and Rain records follow, and the gloom, because of kStepEffects.
 	kPresentBalloons = 2048, // Balloon records follow, because of kStepBalloons.
+	kPresentFootprints = 16384, // Footprint records follow, because of kStepFootprints.
 };
 
 struct Present
@@ -314,7 +326,8 @@ struct Present
 // with kPresentOverlay a uint32_t count and as many Plate, and the same of Label, and with
 // kPresentEffects a uint32_t count and as many FxTexture, the same of Quad and of Rain, and then
 // a float: how much the weather darkens what the camera looks at, 0 to 1. Last, with
-// kPresentBalloons a uint32_t count and as many Balloon.
+// kPresentBalloons a uint32_t count and as many Balloon, and with kPresentFootprints the same
+// of Footprint.
 
 #pragma pack(pop)
 
@@ -325,6 +338,7 @@ static_assert(sizeof(Gesture) == 72 && sizeof(Tricon) == 28);
 static_assert(sizeof(Shape) == 20 && sizeof(Skin) == 12);
 static_assert(sizeof(Strand) == 24 && sizeof(StrandPoint) == 16);
 static_assert(sizeof(Plate) == 24 && sizeof(Label) == 152 && sizeof(Balloon) == 44);
+static_assert(sizeof(Footprint) == 60);
 static_assert(sizeof(FxTexture) == 64 && sizeof(Quad) == 108 && sizeof(Rain) == 20);
 static_assert(sizeof(Present) == 312);
 } // namespace bw1::wire

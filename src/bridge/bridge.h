@@ -33,6 +33,7 @@ struct Packet
 	std::vector<wire::Rain>      rain;
 	float                        gloom;
 	std::vector<wire::Balloon> balloons;
+	std::vector<wire::Footprint> footprints;
 	uint32_t                  asked; // The StepFlags of the step that this frame answers.
 };
 

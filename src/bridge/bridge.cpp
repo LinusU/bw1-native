@@ -389,6 +389,7 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	p.rain.clear();
 	p.gloom = 0;
 	p.balloons.clear();
+	p.footprints.clear();
 	p.asked = s.step.flags;
 	s.pixels.clear();
 	auto& head = p.header;
@@ -430,6 +431,7 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	};
 	uint32_t gestures = p.gestures.size(), tricons = p.tricons.size();
 	uint32_t plates = p.plates.size(), labels = p.labels.size(), balloons = p.balloons.size();
+	uint32_t footprints = p.footprints.size();
 	uint32_t textures = p.textures.size(), quads = p.quads.size(), rain = p.rain.size();
 	auto     gestureCount = last(wire::kStepGestures, wire::kPresentGestures, p.gestures, gestures);
 	auto     triconCount = last(wire::kStepTricons, wire::kPresentTricons, p.tricons, tricons);
@@ -442,13 +444,15 @@ void Present(SDL_GPUTexture* texture, int w, int h, int x, int y, int width, int
 	auto     rainCount = last(wire::kStepEffects, wire::kPresentEffects, p.rain, rain);
 	iovec    gloom = {&p.gloom, s.step.flags & wire::kStepEffects ? sizeof(p.gloom) : 0};
 	auto     balloonCount = last(wire::kStepBalloons, wire::kPresentBalloons, p.balloons, balloons);
+	auto     footprintCount = last(wire::kStepFootprints, wire::kPresentFootprints, p.footprints, footprints);
 	iovec parts[] = {{&head, sizeof(head)}, Part(p.aliases), Part(p.entities), Part(p.removed), Part(p.bones),
 	                 Part(p.mists),         Part(p.lines),   Part(p.prompts),  Part(p.rings),   Part(p.glows),
 	                 Part(s.pixels),        gestureCount,    Part(p.gestures), triconCount,     Part(p.tricons),
 	                 shapeCount,            Part(p.shapes),  strandCount,      Part(p.strands),
 	                 plateCount,            Part(p.plates),  labelCount,       Part(p.labels),
 	                 textureCount,          Part(p.textures), quadCount,       Part(p.quads),
-	                 rainCount,             Part(p.rain),     gloom,           balloonCount,    Part(p.balloons)};
+	                 rainCount,             Part(p.rain),     gloom,           balloonCount,    Part(p.balloons),
+	                 footprintCount,        Part(p.footprints)};
 	if (!s.Send(parts, std::size(parts)))
 		return s.Stop();
 	s.Next();
