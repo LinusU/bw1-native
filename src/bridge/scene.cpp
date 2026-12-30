@@ -31,6 +31,7 @@
 #include "Black/Dolphin.h"
 #include "Black/Field.h"
 #include "Black/FieldTypeInfo.h"
+#include "Black/FireEffect.h"
 #include "Black/FireFly.h"
 #include "Black/FishFarm.h"
 #include "Black/Fragment.h"
@@ -677,7 +678,8 @@ public:
 			entry.mesh = nullptr;
 		}
 
-		float sink = 0, cut = 1, scale = 1, rise = 0;
+		float    sink = 0, cut = 1, scale = 1, rise = 0;
+		uint32_t tint = 0, crop = 0;
 		switch (kind)
 		{
 		case Kind::Building:
@@ -698,6 +700,8 @@ public:
 			    field.FoodAmount < GPotInfo::GetInfo()[POT_INFO_HAND_FOOD].StartMultiPickupAmount)
 				cut = 0;
 			sink = std::clamp(field.GrowthZoomer.CurrentValue, -.8f, 0.f);
+			tint = FieldTint(field);
+			crop = wire::kEntityCrop;
 			break;
 		}
 		case Kind::Flag: {
@@ -766,19 +770,15 @@ public:
 		default:
 			break;
 		}
-		if (cut <= 0)
-		{
-			// The furrows are there before the crop is.
-			if (kind == Kind::Field && OnLand(*g))
-				Leave(*mesh, g->matrix);
+		// A field is there also with nothing growing on it.
+		if (cut <= 0 && !crop)
 			return Hide(slot);
-		}
 
 		if (!entry.moving)
 		{
 			// Nearly everything stops here, nearly always.
 			if (!entry.shown || entry.mesh != mesh || entry.sent.cut != cut || entry.sent.sink != sink ||
-			    entry.scale != scale || entry.rise != rise || memcmp(entry.matrix.m, g->matrix.m, sizeof(LHMatrix)))
+			    entry.sent.colour != tint || entry.scale != scale || entry.rise != rise || memcmp(entry.matrix.m, g->matrix.m, sizeof(LHMatrix)))
 			{
 				entry.mesh = mesh;
 				entry.matrix = g->matrix;
@@ -796,6 +796,8 @@ public:
 				e.matrix[10] += rise;
 				e.cut = cut;
 				e.sink = sink;
+				e.flags |= crop;
+				e.colour = tint;
 				Show(slot, *mesh, e);
 			}
 		}
@@ -834,6 +836,35 @@ public:
 			if (held && !held->IsCreature())
 				Add(*held, How::Loose);
 		}
+	}
+
+	// The colour that Field::Draw gives the crop: green while it grows, white for the
+	// picture's own gold when it is ripe, and charred by a fire.
+	static uint32_t FieldTint(Field& field)
+	{
+		auto mix = [](uint32_t from, uint32_t to, float amount) {
+			auto     a = static_cast<uint32_t>(std::clamp(amount, 0.f, 1.f) * 255.f);
+			uint32_t out = 0xff000000;
+			for (int shift = 0; shift < 24; shift += 8)
+				out |= (((from >> shift & 255) * (255 - a) + (to >> shift & 255) * a) / 255) << shift;
+			return out;
+		};
+		constexpr uint32_t growing = 0x799119, lime = 0xaad443, ripe = 0xffffff;
+		auto*              info = field.type_info;
+		uint32_t           colour = 0xff000000 | ripe;
+		if (info && field.Ripeness < info->SproutedRipeness)
+			colour = mix(growing, lime, 1 - field.FoodAmount / info->MaxFood);
+		else if (info && field.Ripeness < info->RipeRipeness)
+			colour = mix(growing, ripe,
+			             (field.Ripeness - info->SproutedRipeness) / (info->RipeRipeness - info->SproutedRipeness));
+		if (FireEffect* fire = field.GetFireEffect())
+		{
+			uint32_t charred = fire->GetFireEffectCharingColor(), out = 0xff000000;
+			for (int shift = 0; shift < 24; shift += 8)
+				out |= ((colour >> shift & 255) * (charred >> shift & 255) / 255) << shift;
+			colour = out;
+		}
+		return colour;
 	}
 
 	// The footprint of a mesh that is not there itself.

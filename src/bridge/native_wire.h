@@ -69,6 +69,7 @@ enum EntityFlags : uint32_t
 	kEntityColour = 2, // Drawn in `colour`, and see-through by its alpha.
 	kEntityPosed = 4,  // Drawn by its Bones: only in the frames that have some for it.
 	kEntityOnLand = 8, // The land under it shows the footprint of its mesh, if that has one.
+	kEntityCrop = 16,  // A field: `colour` is what the game tints its crop by, and `cut` 0 that it has none.
 };
 
 struct Entity

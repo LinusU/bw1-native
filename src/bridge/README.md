@@ -79,6 +79,9 @@ takes about 0.07 ms.
 
 - What the game hides, such as an object that is unavailable, is removed. It comes back with the
   same id.
+- A field is the exception: it is there also with nothing growing on it, with `cut` 0. It has
+  `kEntityCrop`, and in `colour` what `Field::Draw` would tint it: green while it grows, white when
+  ripe, darker while it burns.
 - `kPresentReset` comes with another land or a loaded game. All entities are gone then, and their
   ids can mean something else.
 - An entity with `kEntityPosed` is shown only in the frames that have bones for it. Those are the
