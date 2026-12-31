@@ -82,6 +82,9 @@ takes about 0.07 ms.
 - A field is the exception: it is there also with nothing growing on it, with `cut` 0. It has
   `kEntityCrop`, and in `colour` what `Field::Draw` would tint it: green while it grows, white when
   ripe, darker while it burns.
+- An entity with `kEntityOnLand` shows the footprint of its mesh on the land: trodden earth, paving,
+  roots. Those that stand alone, such as the hollow for a stone that is missing, and the beds of
+  brooks are `Footprint` records. They are sent in every frame.
 - `kPresentReset` comes with another land or a loaded game. All entities are gone then, and their
   ids can mean something else.
 - An entity with `kEntityPosed` is shown only in the frames that have bones for it. Those are the
