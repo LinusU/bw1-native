@@ -268,14 +268,22 @@ def capture_frames(count, interval):
     return list(range(interval, count + 1, interval)) or [count]
 
 
-def original_state(call):
+def state_addresses(exe):
+    """GAME and RUNTIME_DATA_INDEX of an executable. A rebuilt one can keep its data elsewhere, as its linker map says."""
+    if exe == ORIGINAL:
+        return GAME, RUNTIME_DATA_INDEX
+    symbols = dict(re.findall(r"^ \w{4}:\w{8}\s+(\S+)\s+(\w{16})\s", exe.with_suffix(".map").read_text(errors="replace"), re.M))
+    return int(symbols["?g_game@GGame@@2PAV1@A"], 16), int(symbols["___tlsindex"], 16)
+
+
+def original_state(call, game_pointer=GAME, runtime_data_index=RUNTIME_DATA_INDEX):
     """The random numbers and turn of the original, as in the native build's BW1_STATE_LOG."""
     def words(address, count=1):
         return struct.unpack(f"<{count}I", bytes.fromhex(call("memory.read", addr=address, len=4 * count)["hex"]))
 
-    game, = words(GAME)
+    game, = words(game_pointer)
     state = words(game + GAME_STATE, 3) if game else (0, 0, 0)
-    index, = words(RUNTIME_DATA_INDEX)
+    index, = words(runtime_data_index)
     thread = call("regs.get")["regs"]["fs_base"]
     data, = words(thread + THREAD_LOCAL_STORAGE + 4 * index) if index < 64 else (0,)
     return *state, words(data + RUNTIME_DATA_SEED)[0] if data else 0
@@ -289,6 +297,7 @@ def original(recording, folder, out, captures, limit, exe, exact=False, side="Or
     if exact and not options:
         calls = ",".join(f"{address:x}" for address in (*REPLAY_CALLS.values(), *MIXER_CALLS, CURSOR_POLL))
         options = dict(log_clock_reads=str(out / "clock-reads.bin"), log_calls=calls)
+    addresses = state_addresses(exe) if exact else ()
     with session(out, folder / "overlay-start", recording["refresh_hz"], exe, seed, **options) as call, \
             (out / "present-ns.txt").open("x") as times, \
             (out / "state.txt").open("x") if exact else contextlib.nullcontext() as states:
@@ -302,7 +311,7 @@ def original(recording, folder, out, captures, limit, exe, exact=False, side="Or
             frame += 1
             print(ns, file=times)
             if exact:
-                print(frame, *original_state(call), file=states)
+                print(frame, *original_state(call, *addresses), file=states)
             if frame in captures:
                 call("screenshot", path=str(out / f"{frame:08d}.png"))
                 print(f"{side}: frame {frame}, {ns/1e9:.2f}s", flush=True)

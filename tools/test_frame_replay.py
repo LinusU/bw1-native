@@ -232,12 +232,16 @@ class FrameReplayTest(unittest.TestCase):
             return {"stop": {"Presented": {}}, "frames_presented": self.frame, "virtual_s": self.frame / 30}
 
         self.frame = 0
-        with patch.object(replay, "session") as session, patch.object(replay, "original_state", return_value=(1, 2, 3, 4)):
+        with patch.object(replay, "session") as session, patch.object(replay, "original_state", return_value=(1, 2, 3, 4)) as state:
             session.return_value.__enter__.return_value = call
             session.return_value.__exit__.return_value = False
-            stop = replay.held(recording, self.run, self.out, [], 4, Path("ours.exe"), Path("reference"))
+            (self.root / "ours.map").write_text(
+                " 0003:0033b97c       ?g_game@GGame@@2PAV1@A     0000000000d0197c     Game.equivalent.o\n"
+                " 0003:0026a054       ___tlsindex                0000000000c30054     tidtable.obj\n")
+            stop = replay.held(recording, self.run, self.out, [], 4, self.root / "ours.exe", Path("reference"))
         self.assertEqual(stop, dict(frame=None, stop="error", detail="int3 at 0x401000"))
         self.assertEqual((self.out / "state.txt").read_text(), "1 1 2 3 4\n2 1 2 3 4\n")
+        self.assertEqual(state.call_args.args, (call, 0xD0197C, 0xC30054))
         options = session.call_args.kwargs
         self.assertEqual(options["clock_reads"], "reference/clock-reads.bin")
         self.assertEqual(options["present_times"], "reference/present-ns.txt")
