@@ -259,7 +259,7 @@ def nature():
         m.add("CREATE_WEATHER_CLIMATE_RAIN", i + 1, rain, 0, 0, 1 if rain else 0)
         m.add("CREATE_WEATHER_CLIMATE_TEMP", i + 1, -10.0 if kind == 4 else 20.0, -10.0 if kind == 4 else 20.0)
         m.add("CREATE_WEATHER_CLIMATE_WIND", i + 1, 20.0, 5.0, 5.0)
-    m.lines.append('CREATE_WEATHER_STORM(3, "2450.00,2300.00", 600.0, 8, "60.00,76.00,10.00,460.00,1.00,1.10", '
+    m.lines.append('CREATE_WEATHER_STORM(3, "2450.00,2300.00", 20.0, 8, "60.00,76.00,10.00,460.00,1.00,1.10", '
                    '"0.12,500.00,0.50,2.00,0.50,2.00", "0,0,8,93,-3,39", 0.0, "2450.00,2300.00")')
     for i, kind in enumerate([0, 1, 2, 3, 4, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16]):  # the kinds the game can make
         m.herd(2290 + 30 * (i % 8), 2185 + 25 * (i // 8), kind, 3, 1 + i)
